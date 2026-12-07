@@ -1,0 +1,20 @@
+# A Jellyfin for development only, see dev/README.md
+name: mediathek-dev
+
+services:
+  jellyfin:
+    # Your server follows the newest release. Set JELLYFIN_VERSION to try another one
+    image: jellyfin/jellyfin:${JELLYFIN_VERSION:-latest}
+    ports:
+      # The login is dev/dev, so this PC only
+      - '127.0.0.1:${JELLYFIN_PORT:-8096}:8096'
+    volumes:
+      # Named volumes: Jellyfin's database does not like Windows folders
+      - config:/config
+      - cache:/cache
+      # Read-only like on the real server
+      - ./media:/media:ro
+
+volumes:
+  config:
+  cache:

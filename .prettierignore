@@ -1,0 +1,9 @@
+mockup/
+build/
+.svelte-kit/
+data/
+downloads/
+dev/media/
+.ffmpeg/
+pnpm-lock.yaml
+tests/fixtures/

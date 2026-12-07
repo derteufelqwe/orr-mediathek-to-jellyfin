@@ -1,0 +1,23 @@
+services:
+  mediathek-loader:
+    build: .
+    image: mediathek-loader
+    restart: unless-stopped
+    # Use the owner of your media folder, so that Jellyfin can manage the files
+    user: '${PUID:-1000}:${PGID:-1000}'
+    ports:
+      - '${PORT:-3000}:3000'
+    environment:
+      MOVIES_FOLDER: ${MOVIES_FOLDER:-movies}
+      SHOWS_FOLDER: ${SHOWS_FOLDER:-shows}
+      CLIPS_FOLDER: ${CLIPS_FOLDER:-clips}
+      JELLYFIN_URL: ${JELLYFIN_URL:-}
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
+      MAX_PARALLEL_DOWNLOADS: ${MAX_PARALLEL_DOWNLOADS:-2}
+      DOWNLOAD_CONNECTIONS: ${DOWNLOAD_CONNECTIONS:-4}
+    volumes:
+      - ${MEDIA_DIR:-./downloads}:/media
+      - data:/data
+
+volumes:
+  data:

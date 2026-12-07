@@ -1,0 +1,12 @@
+{
+	"extends": "$app/tsconfig",
+	"compilerOptions": {
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"erasableSyntaxOnly": true,
+		"allowImportingTsExtensions": true,
+		"types": ["$app/types", "node"]
+	},
+	"include": ["src", "tests", "scripts", "dev/*.ts", "vite.config.ts", "vitest.config.ts"]
+}

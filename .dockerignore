@@ -1,0 +1,13 @@
+node_modules
+build
+.svelte-kit
+.env
+.env.*
+data
+downloads
+mockup
+dev
+.ffmpeg
+tests
+Dockerfile
+docker-compose.yml
