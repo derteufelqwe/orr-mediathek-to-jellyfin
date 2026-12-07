@@ -2,8 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
-import type { NewJob } from '../src/lib/server/download/queue.ts';
-import type { MediaItem } from '../src/lib/shared/types.ts';
+import type { JobSpec, MediaItem } from '../src/lib/shared/types.ts';
 
 export const item = (overrides: Partial<MediaItem> = {}): MediaItem => ({
 	id: 'zdf:folge-100',
@@ -30,7 +29,7 @@ export const item = (overrides: Partial<MediaItem> = {}): MediaItem => ({
 	...overrides
 });
 
-export const newJob = (id: string, overrides: Partial<NewJob> = {}): NewJob => ({
+export const newJob = (id: string, overrides: Partial<JobSpec> = {}): JobSpec => ({
 	item: item({ id, title: id }),
 	batchId: null,
 	target: `Filme/${id}/${id}.mp4`,

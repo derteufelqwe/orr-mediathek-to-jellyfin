@@ -6,23 +6,24 @@ export type SeriesScope =
 	| { kind: 'seasons'; seasons: (number | null)[] }
 	| { kind: 'picked'; episodeIds: string[] };
 
-export type DialogRequest =
+type DialogRequest =
 	| { kind: 'video'; item: MediaItem }
-	| { kind: 'series'; seriesId: string; scope: SeriesScope; onqueued?: () => void };
+	| { kind: 'series'; seriesId: string; scope: SeriesScope; onqueued: () => void };
 
 class Dialogs {
 	request = $state.raw<DialogRequest | null>(null);
 
 	/** Opens the dialog that fits the item. */
 	download(item: MediaItem): void {
-		this.request =
-			item.type === 'series'
-				? { kind: 'series', seriesId: item.id, scope: { kind: 'all' } }
-				: { kind: 'video', item };
+		if (item.type === 'series') void this.series(item.id, { kind: 'all' });
+		else this.request = { kind: 'video', item };
 	}
 
-	series(seriesId: string, scope: SeriesScope, onqueued?: () => void): void {
-		this.request = { kind: 'series', seriesId, scope, onqueued };
+	/** Resolves once episodes are queued; stays pending if the dialog is cancelled. */
+	series(seriesId: string, scope: SeriesScope): Promise<void> {
+		return new Promise((onqueued) => {
+			this.request = { kind: 'series', seriesId, scope, onqueued };
+		});
 	}
 
 	close(): void {

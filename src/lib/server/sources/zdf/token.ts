@@ -13,7 +13,7 @@ const PATTERNS = [
 const FALLBACK_LIFETIME_MS = 10 * 60 * 1000;
 const EXPIRY_MARGIN_MS = 60 * 1000;
 
-export interface ApiToken {
+interface ApiToken {
 	value: string;
 	expiresAt: number | null;
 }

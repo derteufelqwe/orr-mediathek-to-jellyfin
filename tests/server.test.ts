@@ -6,12 +6,19 @@ import {
 	integer,
 	optional,
 	optionalHttpUrl,
-	required
+	requireValue
 } from '../src/lib/server/config.ts';
 import { queueSeries, queueSingle, type DownloadServices } from '../src/lib/server/downloads.ts';
 import { Jellyfin } from '../src/lib/server/jellyfin.ts';
 import { resolveInside } from '../src/lib/server/paths.ts';
-import { downloadRequest, searchQuery } from '../src/lib/server/requests.ts';
+import {
+	downloadRequest,
+	itemIdFromParams,
+	jobAction,
+	reorderRequest,
+	searchQuery
+} from '../src/lib/server/requests.ts';
+import { TtlCache } from '../src/lib/server/ttl-cache.ts';
 import { DEFAULT_FOLDERS, DEFAULT_PATTERN } from '../src/lib/shared/naming.ts';
 import type { SeriesDownloadRequest, SingleDownloadRequest } from '../src/lib/shared/types.ts';
 import { item } from './helpers.ts';
@@ -27,7 +34,7 @@ const single: SingleDownloadRequest = {
 
 describe('configuration', () => {
 	it('requires and defaults values', () => {
-		expect(() => required('DOWNLOAD_DIR')('  ')).toThrow('DOWNLOAD_DIR must be set');
+		expect(() => requireValue('DOWNLOAD_DIR', '  ')).toThrow('DOWNLOAD_DIR must be set');
 		expect(optional('./data')(undefined)).toBe('./data');
 		expect(integer('N', 2, 1, 8)('')).toBe(2);
 		expect(integer('N', 2, 1, 8)('4')).toBe(4);
@@ -117,9 +124,9 @@ describe('queueing', () => {
 			},
 			queue: {
 				add,
-				pendingItemIds: () => new Set<string>(),
-				snapshot: () => ({ jobs: [], batches: [], library: ['a'] })
+				pendingItemIds: () => new Set<string>()
 			},
+			library: { existingIds: () => ['a'] },
 			folders: DEFAULT_FOLDERS
 		};
 		return { value, add };
@@ -153,7 +160,7 @@ describe('queueing', () => {
 		expect(jobs[0]).toMatchObject({
 			target: 'shows/Bergdoktor/Season 02/Der Bergdoktor - S02E02 - Herzschmerzen.mp4',
 			batchId: batch.id,
-			series: { folder: 'Bergdoktor', description: 'Über die Serie' }
+			series: { title: 'Der Bergdoktor', description: 'Über die Serie' }
 		});
 	});
 });
@@ -187,5 +194,40 @@ describe('Jellyfin', () => {
 		});
 		await expect(jellyfin.isConnected()).resolves.toBe(false);
 		await expect(jellyfin.scanLibrary()).rejects.toThrow('401');
+	});
+});
+
+describe('queue requests', () => {
+	it('accepts only the known actions and two unit keys', () => {
+		expect(jobAction({ action: 'pause' })).toBe('pause');
+		for (const body of [null, {}, { action: 'remove' }, { action: 'constructor' }]) {
+			expect(() => jobAction(body)).toThrow('Unbekannte Aktion');
+		}
+		expect(reorderRequest({ from: 'a', to: 'b' })).toEqual({ from: 'a', to: 'b' });
+		expect(() => reorderRequest({ from: 'a' })).toThrow('Ungültige Anfrage');
+	});
+
+	it('checks item ids taken from the address', () => {
+		expect(itemIdFromParams({ source: 'zdf', id: 'serie-100' })).toBe('zdf:serie-100');
+		expect(() => itemIdFromParams({ source: 'zdf', id: '../x' })).toThrow('Ungültige Anfrage');
+		expect(() => itemIdFromParams({ source: 'xyz', id: 'serie-100' })).toThrow();
+	});
+});
+
+describe('cache', () => {
+	it('keeps a newer load when an older one fails late', async () => {
+		vi.useFakeTimers();
+		const cache = new TtlCache<string>(1000);
+		let fail: (error: Error) => void = () => {};
+		const old = cache.get('key', () => new Promise((_, reject) => (fail = reject)));
+		vi.advanceTimersByTime(2000);
+		const load = vi.fn(async () => 'new');
+		await cache.get('key', load);
+
+		fail(new Error('too late'));
+		await expect(old).rejects.toThrow('too late');
+		await expect(cache.get('key', load)).resolves.toBe('new');
+		expect(load).toHaveBeenCalledOnce();
+		vi.useRealTimers();
 	});
 });

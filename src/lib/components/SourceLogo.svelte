@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { SOURCES, type SourceId } from '#lib/shared/sources.ts';
 
-	let { source, size = 16 }: { source: SourceId; size?: number } = $props();
+	let { source, size = 14 }: { source: SourceId; size?: number } = $props();
 </script>
 
 <span

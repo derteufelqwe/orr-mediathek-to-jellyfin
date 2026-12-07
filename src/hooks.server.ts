@@ -1,7 +1,7 @@
 import { building } from '$app/env';
-import { json } from '@sveltejs/kit';
 import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
 import { getApp } from '#lib/server/app.ts';
+import { errorResponse } from '#lib/server/respond.ts';
 
 /** Starts the download queue with the server instead of with the first request. */
 export const init: ServerInit = async () => {
@@ -17,7 +17,7 @@ export const handle: Handle = ({ event, resolve }) => {
 		url.pathname.startsWith('/api/') &&
 		!request.headers.get('content-type')?.startsWith('application/json')
 	) {
-		return json({ message: 'Content-Type muss application/json sein.' }, { status: 415 });
+		return errorResponse('Content-Type muss application/json sein.', 415);
 	}
 	return resolve(event);
 };

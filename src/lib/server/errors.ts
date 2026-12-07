@@ -9,5 +9,11 @@ export class AppError extends Error {
 	}
 }
 
-export const errorMessage = (error: unknown): string =>
-	error instanceof Error ? error.message : String(error);
+export { errorMessage } from '../shared/errors.ts';
+
+/** For entries of a site that are no video */
+export const noVideo = (): AppError => new AppError('Zu diesem Eintrag gibt es kein Video.', 404);
+
+/** For videos without anything that can be downloaded */
+export const noStream = (): AppError =>
+	new AppError('Zu diesem Titel gibt es kein abspielbares Video.', 404);

@@ -4,44 +4,45 @@
  * Either every segment becomes a file of its own, listed in a local playlist, or the
  * segments are pieces of one file, which is then downloaded as a whole.
  */
-import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { AppError, errorMessage } from '../errors.ts';
 import {
 	parseMediaPlaylist,
 	parseSingleFilePlaylist,
 	type HlsMedia,
 	type SingleFile
 } from '../hls.ts';
+import { downloadRanged } from './ranged.ts';
 import {
-	DEFAULT_MAX_ATTEMPTS,
-	downloadRanged,
-	stallGuard,
-	type RangedOptions,
+	cutOff,
+	retrying,
+	runAllOrAbort,
+	serverError,
+	transferFraction,
+	writeBody,
+	type TransferOptions,
 	type TransferProgress
-} from './ranged.ts';
+} from './transfer.ts';
+import { partPath, removeDirectory } from './work-files.ts';
 
-export interface SegmentPlaylists {
+interface SegmentPlaylists {
 	kind: 'segments';
 	video: HlsMedia;
 	audio?: HlsMedia;
 }
 
-export interface FilePlaylists {
+interface FilePlaylists {
 	kind: 'files';
 	video: SingleFile;
 	audio?: SingleFile;
 }
 
-export interface SegmentOptions extends RangedOptions {
+export interface SegmentOptions extends TransferOptions {
 	/** Identifies the stream: segments of another quality or track are not reused */
 	key: string;
 }
 
-export interface SegmentResult {
+interface SegmentResult {
 	/** File names of the local playlists or files inside the work directory */
 	video: string;
 	audio?: string;
@@ -49,7 +50,6 @@ export interface SegmentResult {
 }
 
 type Track = 'video' | 'audio';
-const TRACKS: readonly Track[] = ['video', 'audio'];
 
 interface Segment {
 	url: string;
@@ -58,8 +58,14 @@ interface Segment {
 	duration: number;
 }
 
-export const segmentDirectory = (target: string): string =>
-	path.join(path.dirname(target), `.${path.basename(target)}.segments`);
+const PLAYLIST_TIMEOUT_MS = 30_000;
+
+/** The tracks that are there; only some streams have separate audio */
+function tracksOf<T>({ video, audio }: { video: T; audio?: T }): [Track, T][] {
+	const tracks: [Track, T][] = [['video', video]];
+	if (audio) tracks.push(['audio', audio]);
+	return tracks;
+}
 
 const segmentName = (track: Track, index: number) =>
 	`${track}-${String(index).padStart(5, '0')}.ts`;
@@ -72,10 +78,9 @@ export async function loadPlaylists(
 ): Promise<SegmentPlaylists | FilePlaylists | null> {
 	const load = async (url: string) => {
 		const response = await fetchImpl(url, {
-			signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+			signal: AbortSignal.any([signal, AbortSignal.timeout(PLAYLIST_TIMEOUT_MS)])
 		});
-		if (!response.ok)
-			throw new AppError(`Der Server antwortet mit Fehler ${response.status}.`, 502);
+		if (!response.ok) throw serverError(response.status);
 		return { text: await response.text(), url: response.url || url };
 	};
 	const video = await load(urls.video);
@@ -97,46 +102,43 @@ export async function downloadFiles(
 	directory: string,
 	options: SegmentOptions
 ): Promise<SegmentResult> {
-	const tracks = TRACKS.filter((track) => playlists[track]);
-	await prepare(directory, {
-		key: options.key,
-		files: tracks.map((track) => playlists[track]!.bytes)
-	});
+	const tracks = tracksOf<SingleFile>(playlists);
+	await prepare(directory, { key: options.key, files: tracks.map(([, { bytes }]) => bytes) });
 
-	const totalBytes = tracks.reduce((sum, track) => sum + playlists[track]!.bytes, 0);
-	const done: Record<Track, number> = { video: 0, audio: 0 };
-	const report = () => {
-		const downloadedBytes = done.video + done.audio;
+	const totalBytes = tracks.reduce((sum, [, { bytes }]) => sum + bytes, 0);
+	const targets = tracks.map(([track, { url }]) => ({
+		url,
+		file: path.join(directory, `${track}.mp4`)
+	}));
+	// Per file, starting with what an earlier attempt finished
+	const done = await Promise.all(
+		targets.map(async ({ file }) => (await stat(file).catch(() => null))?.size ?? 0)
+	);
+	const downloaded = () => done.reduce((sum, bytes) => sum + bytes, 0);
+	const report = () =>
 		options.onProgress({
-			downloadedBytes,
+			downloadedBytes: downloaded(),
 			totalBytes,
-			// The rest is the merge
-			fraction: Math.min(0.99, downloadedBytes / totalBytes),
+			fraction: transferFraction(downloaded() / totalBytes),
 			resumable: true
 		});
-	};
-	for (const track of tracks) {
-		const file = path.join(directory, `${track}.mp4`);
-		done[track] = (await stat(file).catch(() => null))?.size ?? 0;
-	}
 
-	for (const track of tracks) {
-		if (done[track]) continue;
-		const file = path.join(directory, `${track}.mp4`);
-		await downloadRanged(playlists[track]!.url, `${file}.part`, {
+	for (const [index, { url, file }] of targets.entries()) {
+		if (done[index]) continue;
+		await downloadRanged(url, partPath(file), {
 			...options,
 			onProgress: (progress) => {
-				done[track] = progress.downloadedBytes;
+				done[index] = progress.downloadedBytes;
 				report();
 			}
 		});
-		await rename(`${file}.part`, file);
+		await rename(partPath(file), file);
 	}
 	report();
 	return {
 		video: 'video.mp4',
 		audio: playlists.audio ? 'audio.mp4' : undefined,
-		bytes: done.video + done.audio
+		bytes: downloaded()
 	};
 }
 
@@ -145,96 +147,90 @@ export async function downloadSegments(
 	directory: string,
 	options: SegmentOptions
 ): Promise<SegmentResult> {
-	const tracks = TRACKS.filter((track) => playlists[track]);
+	const tracks = tracksOf<HlsMedia>(playlists);
 	await prepare(directory, {
 		key: options.key,
-		segments: tracks.map((track) => playlists[track]!.segments.length)
+		segments: tracks.map(([, { segments }]) => segments.length)
 	});
 
-	const queue = tracks
-		.flatMap((track) => {
-			let start = 0;
-			return playlists[track]!.segments.map(({ url, duration }, index): Segment => {
-				const segment = { url, duration, start, file: segmentName(track, index) };
-				start += duration;
-				return segment;
-			});
-		})
-		// Video and audio advance together, which keeps the size estimate steady
-		.sort((a, b) => a.start - b.start);
-
-	const totalDuration = queue.reduce((sum, segment) => sum + segment.duration, 0);
-	let downloadedBytes = 0;
-	let finishedBytes = 0;
-	let finishedDuration = 0;
-	const finished = (segment: Segment, size: number) => {
-		finishedBytes += size;
-		finishedDuration += segment.duration;
-	};
-	const report = () => {
-		const fraction = totalDuration ? finishedDuration / totalDuration : 0;
-		const progress: TransferProgress = {
-			downloadedBytes,
-			totalBytes: fraction ? Math.round(finishedBytes / fraction) : null,
-			// The rest is the merge
-			fraction: Math.min(0.99, fraction),
-			resumable: true
-		};
-		options.onProgress(progress);
-	};
+	const queue = segmentQueue(tracks);
+	const progress = new SegmentProgress(queue);
+	const report = () => options.onProgress(progress.current());
 
 	const missing: Segment[] = [];
 	for (const segment of queue) {
 		const existing = await stat(path.join(directory, segment.file)).catch(() => null);
 		if (existing) {
-			downloadedBytes += existing.size;
-			finished(segment, existing.size);
+			progress.received(existing.size);
+			progress.finished(segment, existing.size);
 		} else missing.push(segment);
 	}
 	report();
 
-	// One failing segment stops the others
-	const failure = new AbortController();
-	const signal = AbortSignal.any([options.signal, failure.signal]);
-	const worker = async () => {
-		for (let segment = missing.shift(); segment; segment = missing.shift()) {
-			const size = await downloadSegment(
-				segment.url,
-				path.join(directory, segment.file),
-				{ ...options, signal },
-				(bytes) => {
-					downloadedBytes += bytes;
-					report();
-				}
-			);
-			finished(segment, size);
+	await runAllOrAbort(missing, options.connections, options.signal, async (segment, signal) => {
+		const file = path.join(directory, segment.file);
+		const size = await downloadSegment(segment.url, file, { ...options, signal }, (bytes) => {
+			progress.received(bytes);
 			report();
-		}
-	};
-	// Waits for every worker, so no file is still open when the caller continues
-	await Promise.allSettled(
-		Array.from({ length: Math.max(1, options.connections) }, () =>
-			worker().catch((error) => {
-				failure.abort(error);
-				throw error;
-			})
-		)
-	);
-	options.signal.throwIfAborted();
-	if (failure.signal.aborted) throw failure.signal.reason;
+		});
+		progress.finished(segment, size);
+		report();
+	});
 
-	for (const track of tracks) {
-		await writeFile(
-			path.join(directory, `${track}.m3u8`),
-			localPlaylist(playlists[track]!, track),
-			'utf8'
-		);
+	for (const [track, media] of tracks) {
+		const file = path.join(directory, `${track}.m3u8`);
+		await writeFile(file, localPlaylist(media, track), 'utf8');
 	}
 	return {
 		video: 'video.m3u8',
 		audio: playlists.audio ? 'audio.m3u8' : undefined,
-		bytes: downloadedBytes
+		bytes: progress.bytes
 	};
+}
+
+/** Video and audio advance together, which keeps the size estimate steady. */
+function segmentQueue(tracks: [Track, HlsMedia][]): Segment[] {
+	return tracks
+		.flatMap(([track, { segments }]) => {
+			let start = 0;
+			return segments.map(({ url, duration }, index): Segment => {
+				const segment = { url, duration, start, file: segmentName(track, index) };
+				start += duration;
+				return segment;
+			});
+		})
+		.sort((a, b) => a.start - b.start);
+}
+
+/** Counts bytes and playing time, from which the final size is estimated. */
+class SegmentProgress {
+	bytes = 0;
+	readonly #totalDuration: number;
+	#finishedBytes = 0;
+	#finishedDuration = 0;
+
+	constructor(queue: Segment[]) {
+		this.#totalDuration = queue.reduce((sum, segment) => sum + segment.duration, 0);
+	}
+
+	received(bytes: number): void {
+		this.bytes += bytes;
+	}
+
+	finished(segment: Segment, size: number): void {
+		this.#finishedBytes += size;
+		this.#finishedDuration += segment.duration;
+	}
+
+	current(): TransferProgress {
+		const fraction = this.#totalDuration ? this.#finishedDuration / this.#totalDuration : 0;
+		return {
+			downloadedBytes: this.bytes,
+			totalBytes: fraction ? Math.round(this.#finishedBytes / fraction) : null,
+			fraction: transferFraction(fraction),
+			resumable: true
+		};
+	}
 }
 
 /** Keeps the segments of an earlier attempt if they belong to this stream. */
@@ -246,7 +242,7 @@ async function prepare(
 	const expected = JSON.stringify(manifest);
 	if ((await readFile(file, 'utf8').catch(() => null)) === expected) return;
 
-	await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+	await removeDirectory(directory);
 	await mkdir(directory, { recursive: true });
 	// Jellyfin skips folders with this file, so a scan does not pick up segments
 	await writeFile(path.join(directory, '.ignore'), '');
@@ -257,48 +253,36 @@ async function prepare(
 async function downloadSegment(
 	url: string,
 	file: string,
-	options: RangedOptions,
+	{ signal, fetchImpl = fetch }: TransferOptions,
 	onBytes: (bytes: number) => void
 ): Promise<number> {
-	const fetchImpl = options.fetchImpl ?? fetch;
-	const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
 	const temporary = `${file}.tmp`;
-
-	for (let attempt = 1; ; attempt++) {
-		options.signal.throwIfAborted();
-		const guard = stallGuard(options.signal, options.stallTimeoutMs);
+	return retrying(signal, async (guard) => {
 		let received = 0;
 		try {
 			const response = await fetchImpl(url, { signal: guard.signal });
 			if (!response.ok || !response.body) {
 				await response.body?.cancel();
-				throw new Error(`Der Server antwortet mit Fehler ${response.status}.`);
+				throw serverError(response.status);
 			}
-			const source = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream);
-			source.on('data', (data: Buffer) => {
+			await writeBody(response.body, temporary, guard.signal, (bytes) => {
 				guard.touch();
-				received += data.length;
-				onBytes(data.length);
+				received += bytes;
+				onBytes(bytes);
 			});
-			await pipeline(source, createWriteStream(temporary), { signal: guard.signal });
 
 			const length = Number(response.headers.get('content-length'));
 			if (length && !response.headers.has('content-encoding') && received !== length) {
-				throw new Error('Die Verbindung wurde vorzeitig beendet.');
+				throw cutOff();
 			}
 			await rename(temporary, file);
 			return received;
 		} catch (error) {
 			// The next attempt starts this segment again
 			onBytes(-received);
-			options.signal.throwIfAborted();
-			if (attempt >= maxAttempts) {
-				throw new AppError(`Download abgebrochen: ${errorMessage(error)}`, 502, { cause: error });
-			}
-		} finally {
-			guard.stop();
+			throw error;
 		}
-	}
+	});
 }
 
 /** The original playlist with every segment address replaced by its local file. */

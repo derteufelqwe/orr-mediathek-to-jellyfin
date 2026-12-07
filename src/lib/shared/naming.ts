@@ -2,23 +2,25 @@
  * File naming following Jellyfin conventions. The dialogs use these functions for their
  * previews and the server uses the same ones to create jobs, so both always agree.
  */
+import { splitItemKey } from './sources.ts';
 import type { LibraryFolder, LibraryFolders, MediaItem, SeriesNaming } from './types.ts';
 
 export const DEFAULT_FOLDERS: LibraryFolders = { movies: 'movies', shows: 'shows', clips: 'clips' };
 export const DEFAULT_PATTERN = '{Serie} - S{Staffel}E{Folge} - {Titel}';
 export const PATTERN_TOKENS = ['{Serie}', '{Staffel}', '{Folge}', '{Titel}'] as const;
-export const FORBIDDEN_CHARS_HINT = '< > : " / \\ | ? *';
+const FORBIDDEN_CHARS_HINT = '< > : " / \\ | ? *';
 
 const MAX_NAME_LENGTH = 180;
-const FORBIDDEN = /[<>:"/\\|?*\p{Cc}]/u;
+export const FORBIDDEN_IN_NAME = /[<>:"/\\|?*\p{Cc}]/u;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 
-export const pad = (value: number): string => String(value).padStart(2, '0');
+const pad = (value: number): string => String(value).padStart(2, '0');
 
 /** Why a single path segment cannot be used, or null if it can. */
 export function nameProblem(name: string): string | null {
 	if (!name.trim()) return 'Der Name darf nicht leer sein.';
-	if (FORBIDDEN.test(name)) return `Diese Zeichen sind nicht erlaubt: ${FORBIDDEN_CHARS_HINT}`;
+	if (FORBIDDEN_IN_NAME.test(name))
+		return `Diese Zeichen sind nicht erlaubt: ${FORBIDDEN_CHARS_HINT}`;
 	if (/^[.\s]|[.\s]$/.test(name))
 		return 'Der Name darf nicht mit Punkt oder Leerzeichen beginnen oder enden.';
 	if (WINDOWS_RESERVED.test(name)) return 'Dieser Name ist unter Windows reserviert.';
@@ -29,7 +31,7 @@ export function nameProblem(name: string): string | null {
 /** Turns arbitrary text (for example an episode title) into a valid path segment. */
 export function safeName(text: string): string {
 	const cleaned = text
-		.replace(new RegExp(FORBIDDEN, 'gu'), ' ')
+		.replace(new RegExp(FORBIDDEN_IN_NAME, 'gu'), ' ')
 		.replace(/\s+/g, ' ')
 		.slice(0, MAX_NAME_LENGTH)
 		.replace(/^[.\s]+|[.\s]+$/g, '');
@@ -69,17 +71,17 @@ export function singleTarget(
 }
 
 /** Jellyfin uses "Season 03" for numbered seasons and "Season 2024" for date based shows. */
-export function seasonFolder(item: MediaItem): string {
+function seasonFolder(item: MediaItem): string {
 	if (item.season !== null) return `Season ${pad(item.season)}`;
 	const year = item.airedAt?.slice(0, 4);
 	return year ? `Season ${year}` : 'Season 00';
 }
 
-export function episodeFileName(item: MediaItem, seriesTitle: string, pattern: string): string {
+function episodeFileName(item: MediaItem, seriesTitle: string, pattern: string): string {
 	// Episodes without numbers are named by air date, which Jellyfin understands as well
 	if (item.season === null || item.episode === null) {
 		// The id without its source: colons are not allowed in file names
-		const date = item.airedAt?.slice(0, 10) ?? item.id.slice(item.id.indexOf(':') + 1);
+		const date = item.airedAt?.slice(0, 10) ?? splitItemKey(item.id).nativeId;
 		return safeName(`${seriesTitle} - ${date} - ${item.title}`);
 	}
 	const name = pattern
@@ -90,7 +92,7 @@ export function episodeFileName(item: MediaItem, seriesTitle: string, pattern: s
 	return name.slice(0, MAX_NAME_LENGTH).replace(/[.\s]+$/, '');
 }
 
-export interface PlannedEpisode {
+interface PlannedEpisode {
 	episode: MediaItem;
 	/** Relative to the series folder */
 	file: string;
@@ -140,7 +142,7 @@ function seriesProblem(naming: SeriesNaming, selected: PlannedEpisode[]): string
 	if (folder) return `Serienordner: ${folder}`;
 	if (!naming.seriesTitle.trim()) return 'Gib einen Serientitel ein.';
 	if (!naming.pattern.trim()) return 'Gib ein Dateinamen-Schema ein.';
-	if (FORBIDDEN.test(naming.pattern)) {
+	if (FORBIDDEN_IN_NAME.test(naming.pattern)) {
 		return `Das Schema darf diese Zeichen nicht enthalten: ${FORBIDDEN_CHARS_HINT}`;
 	}
 	const targets = new Set(selected.map((row) => row.target.toLowerCase()));

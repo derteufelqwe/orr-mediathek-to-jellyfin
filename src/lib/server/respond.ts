@@ -1,16 +1,17 @@
 import { json } from '@sveltejs/kit';
 import { AppError } from './errors.ts';
 
+export const errorResponse = (message: string, status: number): Response =>
+	json({ message }, { status });
+
 /** Runs an API handler and answers with its result or a readable error. */
 export async function respond(work: () => unknown): Promise<Response> {
 	try {
 		return json((await work()) ?? { ok: true });
 	} catch (error) {
-		if (error instanceof AppError) {
-			return json({ message: error.message }, { status: error.status });
-		}
+		if (error instanceof AppError) return errorResponse(error.message, error.status);
 		console.error(error);
-		return json({ message: 'Unerwarteter Fehler. Details stehen im Server-Log.' }, { status: 500 });
+		return errorResponse('Unerwarteter Fehler. Details stehen im Server-Log.', 500);
 	}
 }
 

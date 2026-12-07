@@ -1,7 +1,9 @@
 /** Typed access to this app's own API. */
+import { splitItemKey } from '#lib/shared/sources.ts';
 import type {
 	DownloadRequest,
 	ItemDetail,
+	JobAction,
 	SearchQuery,
 	SearchResult,
 	ServerStatus,
@@ -45,8 +47,8 @@ const segment = encodeURIComponent;
 
 /** "zdf:abc" is served at /api/items/zdf/abc */
 const itemPath = (key: string) => {
-	const colon = key.indexOf(':');
-	return `/api/items/${segment(key.slice(0, colon))}/${segment(key.slice(colon + 1))}`;
+	const { source, nativeId } = splitItemKey(key);
+	return `/api/items/${segment(source)}/${segment(nativeId)}`;
 };
 
 export const api = {
@@ -70,7 +72,7 @@ export const api = {
 	qualities: (id: string) => request<StreamOptions>(`${itemPath(id)}/qualities`),
 	status: () => request<ServerStatus>('/api/status'),
 	queueDownload: (body: DownloadRequest) => send<{ added: number }>('POST', '/api/downloads', body),
-	jobAction: (id: string, action: 'pause' | 'resume' | 'retry') =>
+	jobAction: (id: string, action: JobAction) =>
 		send('PATCH', `/api/downloads/${segment(id)}`, { action }),
 	removeJob: (id: string) => send('DELETE', `/api/downloads/${segment(id)}`),
 	reorder: (from: string, to: string) => send('POST', '/api/downloads/reorder', { from, to }),

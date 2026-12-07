@@ -1,35 +1,62 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { errorMessage } from '#lib/shared/errors.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
 	import Icon from './Icon.svelte';
 	import SourceLogo from './SourceLogo.svelte';
 	import Thumbnail from './Thumbnail.svelte';
 
+	/** A modal form that closes once its submission succeeds and shows why if it fails */
 	interface Props {
 		title: string;
 		item?: MediaItem | null;
-		onclose: () => void;
-		onsubmit: () => void;
 		meta?: Snippet;
 		children: Snippet;
-		footer: Snippet;
+		/** Left of the buttons, unless there is an error to show */
+		summary?: Snippet;
+		/** Whether the form can be sent */
+		ready: boolean;
+		submitLabel: string;
+		onsubmit: () => Promise<void>;
+		onclose: () => void;
 	}
 
-	let { title, item = null, onclose, onsubmit, meta, children, footer }: Props = $props();
+	let {
+		title,
+		item = null,
+		meta,
+		children,
+		summary,
+		ready,
+		submitLabel,
+		onsubmit,
+		onclose
+	}: Props = $props();
 
 	const titleId = $props.id();
 	let dialog: HTMLDialogElement;
+	let submitting = $state(false);
+	let error = $state('');
 
 	$effect(() => dialog.showModal());
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (!ready || submitting) return;
+		submitting = true;
+		error = '';
+		try {
+			await onsubmit();
+			onclose();
+		} catch (cause) {
+			error = errorMessage(cause);
+			submitting = false;
+		}
+	}
 </script>
 
 <dialog bind:this={dialog} {onclose} aria-labelledby={titleId}>
-	<form
-		onsubmit={(event) => {
-			event.preventDefault();
-			onsubmit();
-		}}
-	>
+	<form onsubmit={submit}>
 		<header>
 			{#if item}<div class="image"><Thumbnail {item} /></div>{/if}
 			<div class="heading">
@@ -51,7 +78,15 @@
 		</header>
 		<div class="body">{@render children()}</div>
 		<footer>
-			{@render footer()}
+			{#if error}
+				<p class="warning error" role="alert">{error}</p>
+			{:else}
+				{@render summary?.()}
+			{/if}
+			<button type="button" class="btn" onclick={onclose}>Abbrechen</button>
+			<button type="submit" class="btn primary" disabled={!ready || submitting}>
+				{submitLabel}
+			</button>
 		</footer>
 	</form>
 </dialog>
@@ -113,60 +148,8 @@
 		border-top: 1px solid var(--line);
 	}
 
-	/* Form layout shared by the download dialogs */
-	.body :global(:is(input[type='text'], select, textarea)) {
-		width: 100%;
-	}
-	.body :global(textarea) {
-		resize: vertical;
-	}
-	.body :global(.field) {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		min-width: 0;
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.body :global(.field :is(input, select, textarea)) {
-		font-size: 15px;
-		color: var(--text);
-	}
-	.body :global(.two) {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		align-items: end;
-		gap: 12px;
-	}
-	.body :global(.stack) {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-	.body :global(fieldset) {
-		min-width: 0;
-		margin: 0;
-		padding: 0;
-		border: 0;
-	}
-	.body :global(legend) {
-		margin-bottom: 8px;
-		padding: 0;
-		font-weight: 600;
-	}
-	.body :global(details > summary) {
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.body :global(details > .stack) {
-		padding-top: 10px;
-	}
-	.body :global(.preview) {
-		padding: 10px 12px;
-		font: 12px/1.6 var(--mono);
-		overflow-wrap: anywhere;
-		background: var(--bg);
-		border-radius: 6px;
+	.error {
+		margin-right: auto;
 	}
 
 	@media (max-width: 600px) {
@@ -184,9 +167,6 @@
 		}
 		.image {
 			display: none;
-		}
-		.body :global(.two) {
-			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

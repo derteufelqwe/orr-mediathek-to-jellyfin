@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { search } from '#lib/client/search.svelte.ts';
+	import { MAX_QUERY_LENGTH } from '#lib/shared/limits.ts';
 	import Icon from './Icon.svelte';
 
 	let input: HTMLInputElement;
@@ -31,7 +32,7 @@
 			placeholder="Titel oder Sendung suchen"
 			aria-label="Mediathek durchsuchen"
 			autocomplete="off"
-			maxlength="200"
+			maxlength={MAX_QUERY_LENGTH}
 		/>
 		{#if search.q}
 			<button

@@ -1,17 +1,19 @@
 /** Executes one job: resolve the stream, download it, then write the files next to it. */
 import { existsSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { selectQuality } from '../../shared/quality.ts';
-import type { Job } from '../../shared/types.ts';
-import { AppError, errorMessage } from '../errors.ts';
+import type { AudioTrack, DownloadOptions, Job } from '../../shared/types.ts';
+import { AppError } from '../errors.ts';
 import { resolveInside } from '../paths.ts';
-import { hasTrack, type AdaptiveTrack, type ResolvedStreams } from '../sources/source.ts';
-import { remuxHls } from './ffmpeg.ts';
-import { episodeNfo, movieNfo, tvShowNfo } from './nfo.ts';
-import { downloadRanged, partStatePath, type TransferProgress } from './ranged.ts';
-import { downloadFiles, downloadSegments, loadPlaylists, segmentDirectory } from './segments.ts';
-import { vttToSrt } from './subtitles.ts';
+import type { AdaptiveTrack, ResolvedQuality, ResolvedStreams, Stream } from '../sources/source.ts';
+import { hasTrack } from '../sources/streams.ts';
+import { remux } from './ffmpeg.ts';
+import { downloadRanged } from './ranged.ts';
+import { downloadFiles, downloadSegments, loadPlaylists } from './segments.ts';
+import { writeSidecars } from './sidecars.ts';
+import { TRANSFER_SHARE, type TransferProgress } from './transfer.ts';
+import { partPath, removeDirectory, removeWorkFiles, segmentDirectory } from './work-files.ts';
 
 export interface RunResult {
 	/** May differ from the job's target if the stream is not an MP4 */
@@ -30,41 +32,63 @@ export interface JobRunner {
 	discard(job: Job): Promise<void>;
 }
 
-export interface RunnerDependencies {
+interface RunnerDependencies {
 	streams: (itemId: string) => Promise<ResolvedStreams>;
 	downloadDir: string;
 	ffmpegPath: string;
 	connections: number;
 	fetchImpl?: typeof fetch;
-	remux?: typeof remuxHls;
+	remux?: typeof remux;
 }
 
-const partPathOf = (file: string) => `${file}.part`;
+interface Transfer {
+	/** Identifies the chosen stream, so that only its own data is continued */
+	key: string;
+	durationSeconds: number | null;
+	signal: AbortSignal;
+	onProgress: (progress: TransferProgress) => void;
+}
 
-const removeDirectory = (directory: string) =>
-	rm(directory, { recursive: true, force: true, maxRetries: 3 });
+/** What direct files come as; jobs are planned as MP4 */
+const FILE_EXTENSIONS = ['.mp4', '.webm'] as const;
+
+const withExtension = (target: string, extension: (typeof FILE_EXTENSIONS)[number]) =>
+	target.replace(/\.mp4$/, extension);
+
+function chooseQuality(
+	streams: ResolvedStreams,
+	{ audio, quality }: DownloadOptions
+): ResolvedQuality {
+	const candidates = streams.qualities.filter((entry) => hasTrack(entry.stream, audio));
+	if (audio === 'ad' && !candidates.length) {
+		throw new AppError('Für diesen Titel gibt es keine Audiodeskription.');
+	}
+	return selectQuality(candidates, quality);
+}
+
+function trackOf<T>(tracks: Partial<Record<AudioTrack, T>>, audio: AudioTrack): T {
+	const track = tracks[audio];
+	if (!track) throw new AppError('Diese Tonspur gibt es in dieser Qualität nicht.');
+	return track;
+}
 
 export function createRunner(dependencies: RunnerDependencies): JobRunner {
 	const { downloadDir, ffmpegPath, connections } = dependencies;
 	const fetchImpl = dependencies.fetchImpl ?? fetch;
-	const remux = dependencies.remux ?? remuxHls;
+	const merge = dependencies.remux ?? remux;
 
 	/**
 	 * Downloads the stream in parallel and lets ffmpeg merge it. Streams that cannot be
 	 * split like this are downloaded by ffmpeg itself.
 	 */
-	async function downloadAdaptive(options: {
-		urls: AdaptiveTrack;
-		file: string;
-		key: string;
-		durationSeconds: number | null;
-		signal: AbortSignal;
-		onProgress: (progress: TransferProgress) => void;
-	}): Promise<void> {
-		const { urls, file, key, durationSeconds, signal, onProgress } = options;
-		const merge = {
+	async function downloadAdaptive(
+		urls: AdaptiveTrack,
+		file: string,
+		{ key, durationSeconds, signal, onProgress }: Transfer
+	): Promise<void> {
+		const common = {
 			ffmpegPath,
-			output: partPathOf(file),
+			output: partPath(file),
 			language: urls.language,
 			durationSeconds,
 			signal
@@ -72,102 +96,60 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 
 		const playlists = await loadPlaylists(urls, signal, fetchImpl);
 		if (!playlists) {
-			await remux({ ...merge, ...urls, source: 'network', onProgress });
+			await merge({ ...common, ...urls, source: 'network', onProgress });
 			return;
 		}
 
 		const directory = segmentDirectory(file);
-		const transfer = { key, connections, signal, onProgress, fetchImpl };
+		const options = { key, connections, signal, onProgress, fetchImpl };
 		const downloaded =
 			playlists.kind === 'files'
-				? await downloadFiles(playlists, directory, transfer)
-				: await downloadSegments(playlists, directory, transfer);
-		const merging: TransferProgress = {
+				? await downloadFiles(playlists, directory, options)
+				: await downloadSegments(playlists, directory, options);
+		const whileMerging: TransferProgress = {
 			downloadedBytes: downloaded.bytes,
 			totalBytes: downloaded.bytes,
-			fraction: 0.99,
+			fraction: TRANSFER_SHARE,
 			resumable: true
 		};
-		await remux({
-			...merge,
+		await merge({
+			...common,
 			video: downloaded.video,
 			audio: downloaded.audio,
 			source: playlists.kind === 'files' ? 'files' : 'local',
 			cwd: directory,
-			onProgress: () => onProgress(merging)
+			onProgress: () => onProgress(whileMerging)
 		});
 	}
 
-	async function fetchOk(url: string): Promise<Response> {
-		const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
-		if (!response.ok) throw new Error(`Fehler ${response.status}`);
-		return response;
+	/** Fills the part file. */
+	async function download(
+		stream: Stream,
+		audio: AudioTrack,
+		file: string,
+		transfer: Transfer
+	): Promise<{ originalAudio: boolean }> {
+		if (stream.kind === 'file') {
+			const { signal, onProgress } = transfer;
+			const url = trackOf(stream.urls, audio);
+			await downloadRanged(url, partPath(file), { connections, signal, onProgress, fetchImpl });
+			return { originalAudio: false };
+		}
+		const urls = trackOf(stream.tracks, audio);
+		await downloadAdaptive(urls, file, transfer);
+		return { originalAudio: urls.language !== undefined };
 	}
 
-	async function saveImage(url: string | null, file: string) {
-		if (!url) return;
-		const response = await fetchOk(url);
-		await writeFile(file, Buffer.from(await response.arrayBuffer()));
-	}
-
-	/**
-	 * Subtitles, NFO files and posters. The video is already in place at this point, so
-	 * this is not interrupted by pausing and problems here do not fail the job.
-	 */
-	async function writeSidecars(
-		job: Job,
-		video: string,
-		captionsUrl: string | null
-	): Promise<string | null> {
-		const directory = path.dirname(video);
-		const base = video.slice(0, -path.extname(video).length);
-		const warnings: string[] = [];
-		const attempt = async (what: string, task: () => Promise<void>) => {
-			try {
-				await task();
-			} catch (error) {
-				warnings.push(`${what} nicht gespeichert (${errorMessage(error)}).`);
-			}
-		};
-
-		if (job.options.subtitles) {
-			if (!captionsUrl) warnings.push('Keine Untertitel verfügbar.');
-			else {
-				await attempt('Untertitel', async () => {
-					const vtt = await (await fetchOk(captionsUrl)).text();
-					await writeFile(`${base}.de.srt`, vttToSrt(vtt), 'utf8');
-				});
-			}
+	/** Where the video goes. Fails if something is there that must be kept. */
+	async function prepareTarget(job: Job, stream: Stream) {
+		const target =
+			stream.kind === 'file' ? withExtension(job.target, stream.extension) : job.target;
+		const file = resolveInside(downloadDir, target);
+		if (!job.overwrite && existsSync(file)) {
+			throw new AppError(`Die Datei existiert bereits: ${target}`, 409);
 		}
-
-		if (!job.options.writeNfo) return warnings.join(' ') || null;
-
-		const { item, metadata, series } = job;
-		if (!series) {
-			await attempt('NFO-Datei', () => writeFile(`${base}.nfo`, movieNfo(item, metadata), 'utf8'));
-			await attempt('Poster', () => saveImage(item.posterUrl, path.join(directory, 'poster.jpg')));
-		} else {
-			await attempt('NFO-Datei', () =>
-				writeFile(`${base}.nfo`, episodeNfo(item, metadata, series.title), 'utf8')
-			);
-			await attempt('Vorschaubild', () => saveImage(item.posterUrl, `${base}-thumb.jpg`));
-
-			// The first two segments of an episode's target: library folder and series folder
-			const show = job.target.split('/').slice(0, 2).join('/');
-			const showDirectory = resolveInside(downloadDir, show);
-			const showNfo = path.join(showDirectory, 'tvshow.nfo');
-			const showPoster = path.join(showDirectory, 'poster.jpg');
-			// A single episode knows nothing about its show; a later series download does
-			if (series.description && !existsSync(showNfo)) {
-				await attempt('tvshow.nfo', () =>
-					writeFile(showNfo, tvShowNfo(series.title, series.description), 'utf8')
-				);
-			}
-			if (!existsSync(showPoster)) {
-				await attempt('Serienposter', () => saveImage(series.posterUrl, showPoster));
-			}
-		}
-		return warnings.join(' ') || null;
+		await mkdir(path.dirname(file), { recursive: true });
+		return { target, file };
 	}
 
 	return {
@@ -175,68 +157,34 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 			const streams = await dependencies.streams(job.item.id);
 			signal.throwIfAborted();
 
-			const candidates = streams.qualities.filter((entry) =>
-				hasTrack(entry.stream, job.options.audio)
-			);
-			if (job.options.audio === 'ad' && !candidates.length) {
-				throw new AppError('Für diesen Titel gibt es keine Audiodeskription.');
-			}
-			const quality = selectQuality(candidates, job.options.quality);
-			const { stream } = quality;
-
-			const target =
-				stream.kind === 'file' && stream.extension !== '.mp4'
-					? job.target.replace(/\.mp4$/, stream.extension)
-					: job.target;
-			const file = resolveInside(downloadDir, target);
-			if (!job.overwrite && existsSync(file)) {
-				throw new AppError(`Die Datei existiert bereits: ${target}`, 409);
-			}
-			await mkdir(path.dirname(file), { recursive: true });
-			const part = partPathOf(file);
-
-			const missing = () => new AppError('Diese Tonspur gibt es in dieser Qualität nicht.');
-			let notGerman = false;
-			if (stream.kind === 'hls') {
-				const urls = stream.tracks[job.options.audio];
-				if (!urls) throw missing();
-				notGerman = Boolean(urls.language);
-				await downloadAdaptive({
-					urls,
-					file,
-					key: `${quality.id}/${job.options.audio}`,
-					durationSeconds: streams.durationSeconds,
-					signal,
-					onProgress
-				});
-			} else {
-				const url = stream.urls[job.options.audio];
-				if (!url) throw missing();
-				await downloadRanged(url, part, { connections, signal, onProgress, fetchImpl });
-			}
+			const quality = chooseQuality(streams, job.options);
+			const { target, file } = await prepareTarget(job, quality.stream);
+			const { originalAudio } = await download(quality.stream, job.options.audio, file, {
+				key: `${quality.id}/${job.options.audio}`,
+				durationSeconds: streams.durationSeconds,
+				signal,
+				onProgress
+			});
 			signal.throwIfAborted();
-			await rename(part, file);
+			await rename(partPath(file), file);
 			// The video is complete; leftovers must not fail the job
 			await removeDirectory(segmentDirectory(file)).catch((error) =>
 				console.error('Cannot remove downloaded segments:', error)
 			);
 
-			const sidecars = await writeSidecars(job, file, streams.captionsUrl);
-			const original =
-				notGerman && !job.options.subtitles
-					? 'Nur Originalton, ohne deutsche Untertitel gespeichert.'
-					: null;
-			const warning = [original, sidecars].filter(Boolean).join(' ') || null;
-			return { target, resolvedQuality: quality.id, warning };
+			const warnings = await writeSidecars(job, file, streams.captionsUrl, {
+				downloadDir,
+				fetchImpl
+			});
+			if (originalAudio && !job.options.subtitles) {
+				warnings.unshift('Nur Originalton, ohne deutsche Untertitel gespeichert.');
+			}
+			return { target, resolvedQuality: quality.id, warning: warnings.join(' ') || null };
 		},
 
 		async discard(job) {
-			for (const target of [job.target, job.target.replace(/\.mp4$/, '.webm')]) {
-				const file = resolveInside(downloadDir, target);
-				const part = partPathOf(file);
-				await rm(part, { force: true });
-				await rm(partStatePath(part), { force: true });
-				await removeDirectory(segmentDirectory(file));
+			for (const extension of FILE_EXTENSIONS) {
+				await removeWorkFiles(resolveInside(downloadDir, withExtension(job.target, extension)));
 			}
 		}
 	};

@@ -4,11 +4,9 @@
 	import { status } from '#lib/client/status.svelte.ts';
 	import { toast } from '#lib/client/toast.svelte.ts';
 	import { formatBytes, formatSpeed } from '#lib/shared/format.ts';
+	import Meter from './Meter.svelte';
 
-	const jobs = $derived(queue.snapshot.jobs);
-	const active = $derived(jobs.filter((job) => job.state === 'active').length);
-	const waiting = $derived(jobs.filter((job) => job.state === 'queued').length);
-	const speed = $derived(jobs.reduce((sum, job) => sum + job.bytesPerSecond, 0));
+	const speed = $derived(queue.snapshot.jobs.reduce((sum, job) => sum + job.bytesPerSecond, 0));
 	const free = $derived(status.current?.freeBytes ?? null);
 	const total = $derived(status.current?.totalBytes ?? null);
 
@@ -20,12 +18,12 @@
 </script>
 
 <div class="strip num">
-	<span><b>{active}</b> aktiv, <b>{waiting}</b> wartend</span>
+	<span><b>{queue.counts.active}</b> aktiv, <b>{queue.counts.queued}</b> wartend</span>
 	<span>{formatSpeed(speed)}</span>
 	{#if free !== null && total}
 		<span title="{formatBytes(total - free)} von {formatBytes(total)} belegt">
 			<b>{formatBytes(free)}</b> frei
-			<span class="meter"><span style:width="{((total - free) / total) * 100}%"></span></span>
+			<span class="disk"><Meter fraction={(total - free) / total} /></span>
 		</span>
 	{/if}
 	<button
@@ -60,23 +58,14 @@
 		padding-left: 4px;
 		border-left: 0;
 	}
-	b {
-		font-weight: 600;
-	}
-	.meter {
+	.disk {
 		display: inline-block;
 		width: 90px;
-		height: 4px;
 		margin-left: 10px;
-		overflow: hidden;
 		vertical-align: middle;
-		background: var(--line);
-		border-radius: 2px;
-	}
-	.meter span {
-		display: block;
-		height: 100%;
-		background: var(--muted);
+		--meter-height: 4px;
+		--meter-radius: 2px;
+		--meter-color: var(--muted);
 	}
 	button {
 		margin-left: auto;
@@ -86,7 +75,7 @@
 			padding: 0 8px;
 			border-left: 0;
 		}
-		.meter {
+		.disk {
 			display: none;
 		}
 	}

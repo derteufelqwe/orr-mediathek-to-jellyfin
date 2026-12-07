@@ -10,11 +10,13 @@ import type {
 	SeriesDetail,
 	StreamOptions
 } from '../shared/types.ts';
+import { headInfo } from './download/transfer.ts';
 import { AppError, errorMessage } from './errors.ts';
 import type { ResolvedStreams, Source } from './sources/source.ts';
 import { TtlCache } from './ttl-cache.ts';
 
 const DETAIL_TTL_MS = 10 * 60 * 1000;
+const SIZE_TIMEOUT_MS = 10_000;
 
 /**
  * Combines the result pages of several sources. By relevance they take turns; by date the
@@ -46,28 +48,16 @@ export function mergeResults(lists: MediaItem[][], sort: SearchSort): MediaItem[
 
 export class Catalog {
 	readonly #sources: Map<SourceId, Source>;
-	readonly #fetch: typeof fetch;
 	// Loading a series can take many requests, so the result is kept for a while
 	readonly #details = new TtlCache<ItemDetail>(DETAIL_TTL_MS);
 
-	constructor(sources: Source[], fetchImpl: typeof fetch = fetch) {
+	constructor(sources: Source[]) {
 		this.#sources = new Map(sources.map((source) => [source.id, source]));
-		this.#fetch = fetchImpl;
 	}
 
 	/** Searches all wanted sources at once. One that fails does not take down the others. */
 	async search(query: SearchQuery): Promise<SearchResult> {
-		const skipped: SearchResult['skipped'] = [];
-		const asked: Source[] = [];
-		for (const id of query.sources) {
-			const source = this.#sources.get(id);
-			if (!source) continue;
-			const reason = unsupported(id, query);
-			if (reason) skipped.push({ source: id, reason });
-			// On later pages only the sources that have more are asked
-			else if (!query.cursor || query.cursor[id] !== undefined) asked.push(source);
-		}
-
+		const { asked, skipped } = this.#askable(query);
 		const answers = await Promise.allSettled(
 			asked.map((source) => source.search(query, query.cursor?.[source.id] ?? null))
 		);
@@ -146,6 +136,21 @@ export class Catalog {
 		};
 	}
 
+	/** The sources to send this search to, and why others are left out */
+	#askable(query: SearchQuery) {
+		const asked: Source[] = [];
+		const skipped: SearchResult['skipped'] = [];
+		for (const id of query.sources) {
+			const source = this.#sources.get(id);
+			if (!source) continue;
+			const reason = unsupported(id, query);
+			if (reason) skipped.push({ source: id, reason });
+			// On later pages only the sources that have more are asked
+			else if (!query.cursor || query.cursor[id] !== undefined) asked.push(source);
+		}
+		return { asked, skipped };
+	}
+
 	#locate(key: string): { source: Source; nativeId: string } {
 		const parsed = parseItemKey(key);
 		const source = parsed && this.#sources.get(parsed.source);
@@ -155,14 +160,9 @@ export class Catalog {
 
 	async #contentLength(url: string | undefined): Promise<number | null> {
 		if (!url) return null;
-		try {
-			const response = await this.#fetch(url, {
-				method: 'HEAD',
-				signal: AbortSignal.timeout(10_000)
-			});
-			return response.ok ? Number(response.headers.get('content-length')) || null : null;
-		} catch {
-			return null;
-		}
+		return headInfo(url, fetch, AbortSignal.timeout(SIZE_TIMEOUT_MS)).then(
+			({ size }) => size,
+			() => null
+		);
 	}
 }

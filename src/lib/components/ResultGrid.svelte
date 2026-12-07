@@ -20,7 +20,7 @@
 			</a>
 			<div class="action"><DownloadButton {item} /></div>
 			<a class="title" {href}>{item.title}</a>
-			<span class="sub">{itemSubtitle(item)}</span>
+			<span class="hint sub">{itemSubtitle(item)}</span>
 			{#if item.type !== 'series'}<Availability until={item.availableUntil} />{/if}
 			<StatusBadge itemId={item.id} />
 		</article>
@@ -46,9 +46,7 @@
 		line-height: 1.3;
 	}
 	.sub {
-		font-size: 13px;
 		line-height: 1.3;
-		color: var(--muted);
 	}
 	.action {
 		position: absolute;

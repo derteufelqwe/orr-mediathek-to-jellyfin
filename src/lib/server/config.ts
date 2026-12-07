@@ -4,13 +4,12 @@ import type { LibraryFolders } from '../shared/types.ts';
 
 const clean = (value: string | undefined) => value?.trim() || null;
 
-export const required =
-	(name: string) =>
-	(value: string | undefined): string => {
-		const result = clean(value);
-		if (!result) throw new Error(`${name} must be set (see .env.example)`);
-		return result;
-	};
+/** For settings the app cannot start without, but the build must not need */
+export function requireValue(name: string, value: string | undefined): string {
+	const result = clean(value);
+	if (!result) throw new Error(`${name} must be set (see .env.example)`);
+	return result;
+}
 
 export const optional =
 	(fallback = '') =>

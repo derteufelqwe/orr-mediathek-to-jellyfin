@@ -34,7 +34,7 @@
 						onchange={() => search.changed()}
 						disabled={checked && search.sources.length === 1}
 					/>
-					<SourceLogo source={id} size={14} />{SOURCES[id].shortName}
+					<SourceLogo source={id} />{SOURCES[id].shortName}
 				</label>
 				{#if reason}<p class="reason">{SOURCES[id].shortName}: {reason}</p>{/if}
 			{/each}

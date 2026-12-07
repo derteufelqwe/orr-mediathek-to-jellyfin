@@ -3,14 +3,14 @@
  * some of a show's episodes, often without numbers. The API is not documented, so callers
  * have to cope with it failing.
  */
-import { itemKey } from '../../../shared/sources.ts';
+import { MAX_SERIES_EPISODES } from '../../../shared/limits.ts';
 import type { MediaItem } from '../../../shared/types.ts';
 import { AppError } from '../../errors.ts';
 import { mapLimited } from '../../map-limited.ts';
+import { baseItem, httpsOnly, onSite, parseFsk, UNTITLED, withSeries } from '../items.ts';
 import { SITE_ORIGIN, type ZdfClient } from './client.ts';
 
 const PAGE_SIZE = 100;
-const MAX_EPISODES = 2000;
 
 /** The kinds of series pages. One that ZDF adds later has no seasons here. */
 const COLLECTIONS = [
@@ -117,7 +117,7 @@ export async function loadSeasons(
 		const episodes = [...season.episodes.nodes];
 
 		let info = season.episodes.pageInfo;
-		while (info?.hasNextPage && info.endCursor && total < MAX_EPISODES) {
+		while (info?.hasNextPage && info.endCursor && total < MAX_SERIES_EPISODES) {
 			const next = await client.graphql<RawGqlSeasons>(NEXT_PAGE, {
 				canonical,
 				index,
@@ -134,45 +134,38 @@ export async function loadSeasons(
 	});
 }
 
-const https = (url: string | null | undefined) => (url?.startsWith('https://') ? url : null);
-
 /** Null for entries without a video. */
 export function mapGraphqlEpisode(
 	node: RawGqlEpisode,
 	season: number | null,
-	series: { id: string; title: string }
+	series: Pick<MediaItem, 'id' | 'title'>
 ): MediaItem | null {
 	const media = node.currentMedia?.nodes ?? [];
 	if (!node.canonical || !media.length) return null;
 
 	const vod = node.availability?.vod;
 	const images = node.teaser?.imageWithoutLogo?.layouts;
-	const fsk = /\d+/.exec(vod?.fsk ?? '')?.[0];
 	const video = media.find((entry) => entry.vodMediaType === 'DEFAULT') ?? media[0];
 
-	return {
-		id: itemKey('zdf', node.canonical),
-		source: 'zdf',
-		pageUrl: node.sharingUrl?.startsWith(`${SITE_ORIGIN}/`) ? node.sharingUrl : null,
-		type: 'episode',
-		title: (node.teaser?.title || node.title || 'Ohne Titel').trim(),
+	const item: MediaItem = {
+		...baseItem('zdf', node.canonical, 'episode'),
+		pageUrl: onSite(node.sharingUrl, SITE_ORIGIN),
+		title: (node.teaser?.title || node.title || UNTITLED).trim(),
 		description: (node.leadParagraph || node.teaser?.description || '').trim(),
-		imageUrl: https(images?.dim768X432),
-		posterUrl: https(images?.dim1920X1080),
+		imageUrl: httpsOnly(images?.dim768X432),
+		posterUrl: httpsOnly(images?.dim1920X1080),
 		channel: node.contentOwner?.title ?? null,
-		seriesId: series.id,
-		seriesTitle: series.title,
 		season,
 		episode: node.episodeInfo?.episodeNumber ?? null,
 		durationSeconds: video?.duration ?? null,
 		airedAt: node.editorialDate ?? null,
 		availableUntil: vod?.visibleTo ?? null,
-		genre: null,
-		fsk: fsk === undefined ? null : Number(fsk),
+		fsk: parseFsk(vod?.fsk),
 		year: node.productionYear ?? null,
 		hasAudioDescription: node.streamingOptions?.ad ?? false,
 		hasSubtitles: node.streamingOptions?.ut ?? false
 	};
+	return withSeries(item, series);
 }
 
 const NUMBERS = `

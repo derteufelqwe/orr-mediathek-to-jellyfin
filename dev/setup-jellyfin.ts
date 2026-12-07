@@ -7,6 +7,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DEFAULT_FOLDERS } from '../src/lib/shared/naming.ts';
 
 const port = process.env.JELLYFIN_PORT || '8096';
 const baseUrl = `http://localhost:${port}`;
@@ -16,8 +17,8 @@ const devDirectory = import.meta.dirname;
 const envFile = path.join(devDirectory, '..', '.env.development.local');
 
 const libraries = [
-	{ name: 'Filme', collectionType: 'movies', folder: 'movies' },
-	{ name: 'Serien', collectionType: 'tvshows', folder: 'shows' }
+	{ name: 'Filme', collectionType: 'movies', folder: DEFAULT_FOLDERS.movies },
+	{ name: 'Serien', collectionType: 'tvshows', folder: DEFAULT_FOLDERS.shows }
 ];
 
 const CLIENT = 'MediaBrowser Client="dev-setup", Device="dev", DeviceId="dev-setup", Version="1"';
@@ -134,9 +135,9 @@ JELLYFIN_URL=${baseUrl}
 JELLYFIN_API_KEY=${await apiKey()}
 DOWNLOAD_DIR=./dev/media
 DATA_DIR=./dev/data
-MOVIES_FOLDER=movies
-SHOWS_FOLDER=shows
-CLIPS_FOLDER=clips
+MOVIES_FOLDER=${DEFAULT_FOLDERS.movies}
+SHOWS_FOLDER=${DEFAULT_FOLDERS.shows}
+CLIPS_FOLDER=${DEFAULT_FOLDERS.clips}
 `
 );
 

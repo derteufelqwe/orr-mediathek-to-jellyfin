@@ -115,9 +115,12 @@ pnpm smoke    # live check against all three sites
 
 ```
 src/lib/shared/             types and rules used by browser and server (naming, quality, queue)
-src/lib/server/sources/     one folder per website behind the interface in source.ts
-src/lib/server/download/    segment and ranged downloads, ffmpeg, queue, NFO, subtitles
-src/lib/server/             composition root, catalog, request validation, Jellyfin, library
+src/lib/server/sources/     one folder per website behind the interface in source.ts, next to
+                            what they share: http.ts, items.ts (mapping), streams.ts
+src/lib/server/download/    queue and runner; segment and ranged downloads on top of
+                            transfer.ts; ffmpeg; the files next to a video
+src/lib/server/             composition root, catalog, request validation, Jellyfin, library,
+                            JSON files on disk
 src/lib/client/             browser state
 src/lib/components/         UI
 src/routes/                 pages and the JSON API
@@ -125,7 +128,7 @@ src/routes/                 pages and the JSON API
 
 To add a website, implement `Source` (search, details, streams), describe what its search
 offers in `src/lib/shared/sources.ts`, add a logo to `SourceLogo.svelte` and register it in
-`src/lib/server/app.ts`.
+`src/lib/server/sources/index.ts`.
 
 The ZDF access is a TypeScript reimplementation of the Python tool ZDF-LinkFinder.
 `mockup/index.html` is the design this app was built from.

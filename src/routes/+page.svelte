@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { queue } from '#lib/client/queue.svelte.ts';
 	import { search } from '#lib/client/search.svelte.ts';
+	import ErrorRetry from '#lib/components/ErrorRetry.svelte';
 	import FilterSidebar from '#lib/components/FilterSidebar.svelte';
 	import ResultGrid from '#lib/components/ResultGrid.svelte';
 	import ResultList from '#lib/components/ResultList.svelte';
@@ -9,10 +10,11 @@
 
 	const EXAMPLES = ['Der Bergdoktor', 'Tatort', 'heute-show', 'Babylon Berlin', 'Terra X'];
 
+	const result = $derived(search.result);
 	const visible = $derived(
-		search.missingOnly ? search.items.filter((item) => queue.canDownload(item)) : search.items
+		search.missingOnly ? result.items.filter((item) => queue.canDownload(item)) : result.items
 	);
-	const hidden = $derived(search.items.length - visible.length);
+	const hidden = $derived(result.items.length - visible.length);
 
 	function example(term: string) {
 		search.q = term;
@@ -39,9 +41,9 @@
 					<p class="muted num" role="status">
 						{#if search.loading}
 							Suche läuft…
-						{:else if search.answered && !search.error}
+						{:else if result.answered && !result.error}
 							<!-- The sites count entries this app hides, so their total is only an estimate -->
-							{search.next ? `ca. ${search.total} Treffer` : `${search.items.length} Treffer`}
+							{result.next ? `ca. ${result.total} Treffer` : `${result.items.length} Treffer`}
 							{#if hidden}({hidden} ausgeblendet){/if}
 						{/if}
 					</p>
@@ -65,25 +67,20 @@
 					</span>
 				</div>
 
-				{#if !search.loading && !search.error}
-					{#each search.skipped as { source, reason } (source)}
+				{#if !search.loading && !result.error}
+					{#each result.skipped as { source, reason } (source)}
 						<p class="muted">{SOURCES[source].shortName} nicht durchsucht: {reason}</p>
 					{/each}
-					{#each search.failed as { source, message } (source)}
+					{#each result.failed as { source, message } (source)}
 						<p class="warning" role="alert">{message}</p>
 					{/each}
 				{/if}
 
-				{#if search.error}
+				{#if result.error}
+					<ErrorRetry message={result.error} onretry={() => search.changed()} />
+				{:else if result.answered && !search.loading && !visible.length}
 					<div class="empty">
-						<p class="warning">{search.error}</p>
-						<button type="button" class="btn" onclick={() => search.changed()}>
-							Erneut versuchen
-						</button>
-					</div>
-				{:else if search.answered && !search.loading && !visible.length}
-					<div class="empty">
-						{search.next
+						{result.next
 							? 'Bisher nichts Passendes. „Mehr laden“ sucht weiter.'
 							: 'Keine Treffer. Entferne einen Filter oder suche nach einem kürzeren Begriff.'}
 					</div>
@@ -95,7 +92,7 @@
 					<ResultList items={visible} />
 				{/if}
 
-				{#if search.next}
+				{#if result.next}
 					<button
 						type="button"
 						class="btn more"

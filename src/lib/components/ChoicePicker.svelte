@@ -1,17 +1,17 @@
 <!-- A radio group drawn as a row of cards -->
 <script lang="ts" module>
-	export interface Choice {
-		id: string;
+	export interface Choice<T extends string = string> {
+		id: T;
 		label: string;
 		hint?: string;
 	}
 </script>
 
-<script lang="ts">
+<script lang="ts" generics="T extends string">
 	interface Props {
 		legend: string;
-		choices: Choice[];
-		value: string;
+		choices: Choice<T>[];
+		value: T;
 		/** While above 0 the choices are still loading and this many stand-ins hold their place */
 		placeholders?: number;
 	}
@@ -21,7 +21,7 @@
 	const name = $props.id();
 </script>
 
-<fieldset aria-busy={placeholders > 0}>
+<fieldset class="form-group" aria-busy={placeholders > 0}>
 	<legend>{legend}</legend>
 	<div class="cards">
 		{#if placeholders}

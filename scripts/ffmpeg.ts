@@ -8,15 +8,16 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { FFMPEG_VERSION, projectFfmpeg } from '../src/lib/server/download/ffmpeg-binary.ts';
+import { errorMessage } from '../src/lib/server/errors.ts';
 
 const NAME = `ffmpeg-${FFMPEG_VERSION}-essentials_build`;
-const URL = `https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/${NAME}.zip`;
+const ARCHIVE = `https://github.com/GyanD/codexffmpeg/releases/download/${FFMPEG_VERSION}/${NAME}.zip`;
 const SHA256 = 'fa7d4d7e795db0e2503f49f105f46ed5852386f0cfdd819899be3b65ebde24fc';
 
 async function install(target: string): Promise<void> {
 	console.log(`Downloading ffmpeg ${FFMPEG_VERSION} (about 90 MB) ...`);
-	const response = await fetch(URL);
-	if (!response.ok) throw new Error(`${URL} answered ${response.status}`);
+	const response = await fetch(ARCHIVE);
+	if (!response.ok) throw new Error(`${ARCHIVE} answered ${response.status}`);
 	const archive = Buffer.from(await response.arrayBuffer());
 	if (createHash('sha256').update(archive).digest('hex') !== SHA256) {
 		throw new Error('The downloaded file does not have the expected checksum');
@@ -44,7 +45,7 @@ if (!process.env.FFMPEG_PATH && !existsSync(target)) {
 		console.log(`Install ffmpeg ${FFMPEG_VERSION} yourself, or point FFMPEG_PATH to it.`);
 	} else {
 		await install(target).catch((error: unknown) => {
-			console.warn(`Could not set up ffmpeg: ${error instanceof Error ? error.message : error}`);
+			console.warn(`Could not set up ffmpeg: ${errorMessage(error)}`);
 			console.warn('Try again with: pnpm setup:ffmpeg');
 		});
 	}

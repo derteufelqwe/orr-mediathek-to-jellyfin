@@ -64,7 +64,7 @@ export interface RawMediaCollection {
 }
 
 /** The first widget of an item page */
-export interface RawPlayer {
+interface RawPlayer {
 	type?: string;
 	title?: string;
 	synopsis?: string;

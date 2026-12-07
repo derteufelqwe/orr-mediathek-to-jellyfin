@@ -48,14 +48,3 @@ export interface Source {
 	/** Stream addresses can expire, so they are never cached */
 	streams(nativeId: string): Promise<ResolvedStreams>;
 }
-
-export const REQUEST_HEADERS = {
-	'User-Agent': 'Mozilla/5.0 (compatible; Mediathek-Loader/0.1)',
-	'Accept-Language': 'de-DE,de;q=0.9'
-};
-
-export const hasTrack = (stream: Stream, audio: AudioTrack): boolean =>
-	Boolean(stream.kind === 'hls' ? stream.tracks[audio] : stream.urls[audio]);
-
-export const availableTracks = (qualities: ResolvedQuality[]): AudioTrack[] =>
-	qualities.some(({ stream }) => hasTrack(stream, 'ad')) ? ['main', 'ad'] : ['main'];

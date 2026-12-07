@@ -1,15 +1,24 @@
 /** Search form and results. Kept outside the page so they survive navigation. */
+import { errorMessage } from '#lib/shared/errors.ts';
 import { SOURCE_IDS, type SourceId } from '#lib/shared/sources.ts';
-import type {
-	MediaItem,
-	SearchCursor,
-	SearchResult,
-	SearchSort,
-	SearchType
+import {
+	EMPTY_SEARCH_RESULT,
+	type SearchCursor,
+	type SearchResult,
+	type SearchSort,
+	type SearchType
 } from '#lib/shared/types.ts';
 import { api } from './api.ts';
 
 const DEBOUNCE_MS = 350;
+
+interface Results extends SearchResult {
+	error: string;
+	/** True once there are results for the current search term */
+	answered: boolean;
+}
+
+const NO_RESULTS: Results = { ...EMPTY_SEARCH_RESULT, error: '', answered: false };
 
 class Search {
 	q = $state('');
@@ -22,58 +31,43 @@ class Search {
 	missingOnly = $state(false);
 	layout = $state<'list' | 'grid'>('list');
 
-	items = $state.raw<MediaItem[]>([]);
-	total = $state(0);
-	next = $state.raw<SearchCursor | null>(null);
-	skipped = $state.raw<SearchResult['skipped']>([]);
-	failed = $state.raw<SearchResult['failed']>([]);
+	result = $state.raw<Results>(NO_RESULTS);
 	loading = $state(false);
-	error = $state('');
-	/** True once there are results for the current search term */
-	answered = $state(false);
 
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#request: AbortController | null = null;
 
-	/** Call after any change of the form. Typing is debounced. */
-	changed(delay = 0): void {
-		clearTimeout(this.#timer);
-		this.#request?.abort();
-		if (!this.q.trim()) {
-			this.#reset();
-			return;
-		}
-		this.loading = true;
-		this.#timer = setTimeout(() => void this.#load(null), delay);
+	/** Call after any change of the form. */
+	changed(): void {
+		this.#restart(0);
 	}
 
+	/** Like `changed`, but waits for a pause in typing. */
 	typed(): void {
-		this.changed(DEBOUNCE_MS);
+		this.#restart(DEBOUNCE_MS);
 	}
 
 	loadMore(): void {
-		if (this.next && !this.loading) {
+		if (this.result.next && !this.loading) {
 			this.loading = true;
-			void this.#load(this.next);
+			void this.#load(this.result.next);
 		}
 	}
 
-	#reset(): void {
-		this.items = [];
-		this.total = 0;
-		this.next = null;
-		this.skipped = [];
-		this.failed = [];
-		this.loading = false;
-		this.error = '';
-		this.answered = false;
+	#restart(delay: number): void {
+		clearTimeout(this.#timer);
+		this.#request?.abort();
+		this.loading = Boolean(this.q.trim());
+		if (this.loading) this.#timer = setTimeout(() => void this.#load(null), delay);
+		else this.result = NO_RESULTS;
 	}
 
+	/** Loads the first page, or with a cursor adds the next one. */
 	async #load(cursor: SearchCursor | null): Promise<void> {
 		const request = new AbortController();
 		this.#request = request;
 		try {
-			const result = await api.search(
+			const page = await api.search(
 				{
 					q: this.q.trim(),
 					type: this.type,
@@ -86,24 +80,21 @@ class Search {
 				},
 				request.signal
 			);
-			const known = new Set(cursor ? this.items.map((item) => item.id) : []);
-			const fresh = result.items.filter((item) => !known.has(item.id));
-			this.items = cursor ? [...this.items, ...fresh] : fresh;
-			// Later pages only count the sources that still have more
-			if (!cursor) this.total = result.total;
-			this.next = result.next;
-			this.skipped = result.skipped;
-			this.failed = result.failed;
-			this.error = '';
-			this.answered = true;
+			const before = cursor ? this.result : NO_RESULTS;
+			const known = new Set(before.items.map((item) => item.id));
+			this.result = {
+				...page,
+				items: [...before.items, ...page.items.filter((item) => !known.has(item.id))],
+				// Later pages only count the sources that still have more
+				total: cursor ? before.total : page.total,
+				error: '',
+				answered: true
+			};
 		} catch (error) {
 			if (request.signal.aborted) return;
-			if (!cursor) {
-				this.items = [];
-				this.next = null;
-			}
-			this.error = error instanceof Error ? error.message : String(error);
-			this.answered = true;
+			// A further page that fails keeps what is already there
+			const before = cursor ? this.result : NO_RESULTS;
+			this.result = { ...before, error: errorMessage(error), answered: true };
 		}
 		if (this.#request === request) this.loading = false;
 	}

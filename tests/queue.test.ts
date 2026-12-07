@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DownloadQueue, type QueueState } from '../src/lib/server/download/queue.ts';
 import type { JobRunner, RunResult } from '../src/lib/server/download/runner.ts';
-import { JsonStore } from '../src/lib/server/download/store.ts';
+import { JsonStore } from '../src/lib/server/json-store.ts';
 import { Library } from '../src/lib/server/library.ts';
 import type { Job, JobState } from '../src/lib/shared/types.ts';
 import { newJob, temporaryDirectories } from './helpers.ts';

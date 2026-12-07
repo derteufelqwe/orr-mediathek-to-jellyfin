@@ -1,7 +1,7 @@
 /** Includes the cases of the reference tool's `tests/test_zdf.py` that apply here. */
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { ZdfClient, type Fetch } from '../src/lib/server/sources/zdf/client.ts';
+import { ZdfClient } from '../src/lib/server/sources/zdf/client.ts';
 import { mapGraphqlEpisode, type RawGqlEpisode } from '../src/lib/server/sources/zdf/graphql.ts';
 import { ZdfSource } from '../src/lib/server/sources/zdf/index.ts';
 import { parseMasterPlaylist, parseMediaPlaylist } from '../src/lib/server/hls.ts';
@@ -36,7 +36,7 @@ type GraphqlHandler = (query: string, variables: Record<string, unknown>) => unk
 /** A fake ZDF: answers by URL path and records the requests. */
 function fakeZdf(routes: Record<string, unknown>, graphql?: GraphqlHandler) {
 	const requests: { url: URL; headers: Headers }[] = [];
-	const fetchImpl: Fetch = async (input, init) => {
+	const fetchImpl: typeof fetch = async (input, init) => {
 		const url = new URL(String(input));
 		requests.push({ url, headers: new Headers(init?.headers) });
 		if (url.href === 'https://www.zdf.de/') return new Response(HOME);
@@ -85,7 +85,7 @@ describe('client', () => {
 
 	it('fetches a new token once if it is rejected', async () => {
 		let apiCalls = 0;
-		const fetchImpl = vi.fn<Fetch>(async (input, init) => {
+		const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
 			if (String(input) === 'https://www.zdf.de/') return new Response(HOME);
 			expect(new Headers(init?.headers).get('Api-Auth')).toBe('Bearer token-1');
 			return ++apiCalls === 1 ? new Response('', { status: 401 }) : new Response('{"ok":1}');

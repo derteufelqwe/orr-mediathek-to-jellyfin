@@ -1,3 +1,5 @@
+import { errorMessage } from '#lib/shared/errors.ts';
+
 const DURATION_MS = 3500;
 
 class Toast {
@@ -15,7 +17,7 @@ class Toast {
 		try {
 			await action();
 		} catch (error) {
-			this.show(error instanceof Error ? error.message : String(error));
+			this.show(errorMessage(error));
 		}
 	}
 }

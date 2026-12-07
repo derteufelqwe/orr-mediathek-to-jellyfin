@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { titleParams } from '#lib/shared/sources.ts';
-	import { itemSubtitle, qualityLabel } from '#lib/client/labels.ts';
+	import { itemSubtitle, jobQuality } from '#lib/client/labels.ts';
 	import { formatBytes } from '#lib/shared/format.ts';
 	import type { Job } from '#lib/shared/types.ts';
 	import JobActions from './JobActions.svelte';
@@ -20,8 +20,8 @@
 		<a href={resolve('/titel/[source=source]/[id]', titleParams(job.item.id))}>{job.item.title}</a>
 		<span class="muted">{itemSubtitle(job.item)}</span>
 	</span>
-	<span class="quality num">
-		{qualityLabel(job.resolvedQuality ?? job.options.quality)}{size ? `, ${formatBytes(size)}` : ''}
+	<span class="hint quality num">
+		{jobQuality(job)}{size ? `, ${formatBytes(size)}` : ''}
 	</span>
 	<span class="actions">
 		{#if job.state !== 'done'}<JobActions {job} />{/if}
@@ -53,9 +53,7 @@
 		margin-right: 12px;
 	}
 	.quality {
-		font-size: 13px;
 		text-align: right;
-		color: var(--muted);
 	}
 	.note {
 		grid-column: 2 / -1;

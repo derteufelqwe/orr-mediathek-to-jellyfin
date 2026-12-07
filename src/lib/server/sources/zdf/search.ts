@@ -16,17 +16,17 @@ const CONTENT_TYPES: Record<SearchType, string> = {
 	clip: 'clip'
 };
 
-export function searchPath(query: SearchTerms, page: number): string {
+export function searchPath(terms: SearchTerms, page: number): string {
 	const params = new URLSearchParams({
-		q: query.q,
+		q: terms.q,
 		limit: String(PAGE_SIZE),
 		page: String(page),
-		contentTypes: CONTENT_TYPES[query.type]
+		contentTypes: CONTENT_TYPES[terms.type]
 	});
 	// ZDF takes one attribute; if both are wanted the other one is filtered below
-	if (query.audioDescription) params.set('attrs', 'AD');
-	else if (query.subtitles) params.set('attrs', 'UT');
-	if (query.sort === 'date') {
+	if (terms.audioDescription) params.set('attrs', 'AD');
+	else if (terms.subtitles) params.set('attrs', 'UT');
+	if (terms.sort === 'date') {
 		params.set('sortBy', 'date');
 		params.set('sortOrder', 'desc');
 	}
@@ -34,17 +34,17 @@ export function searchPath(query: SearchTerms, page: number): string {
 }
 
 /** ARD and ARTE titles are also listed here, but they come from their own sources. */
-const isMirror = (id: string | undefined) =>
-	/^(page-video|collection-index-page)-(ard|ardkinder|artede)-/.test(id ?? '');
+const isOwn = (id: string | undefined) =>
+	!/^(page-video|collection-index-page)-(ard|ardkinder|artede)-/.test(id ?? '');
 
-function usableItems(response: RawResultList, query: SearchTerms): MediaItem[] {
+function usableItems(response: RawResultList, terms: SearchTerms): MediaItem[] {
 	return (response[RESULTS] ?? []).flatMap((hit) => {
 		const target = hit[TARGET];
-		const item = target && !isMirror(target.id) ? mapItem(target) : null;
+		const item = target && isOwn(target.id) ? mapItem(target) : null;
 		if (!item) return [];
 		// A film has a landing page and a video; only the video is useful
 		if (item.type === 'series' && isMovieBrandId(item.id)) return [];
-		if (query.subtitles && !item.hasSubtitles) return [];
+		if (terms.subtitles && !item.hasSubtitles) return [];
 		return [item];
 	});
 }
@@ -55,13 +55,13 @@ function usableItems(response: RawResultList, query: SearchTerms): MediaItem[] {
  */
 export async function search(
 	client: ZdfClient,
-	query: SearchTerms,
+	terms: SearchTerms,
 	firstPage: number
 ): Promise<SourcePage> {
 	const items: MediaItem[] = [];
 	for (let page = firstPage; ; page++) {
-		const response = await client.getJson<RawResultList>(searchPath(query, page));
-		items.push(...usableItems(response, query));
+		const response = await client.getJson<RawResultList>(searchPath(terms, page));
+		items.push(...usableItems(response, terms));
 		if (!response.next || items.length >= MIN_ITEMS || page - firstPage + 1 >= MAX_PAGES) {
 			return {
 				items,

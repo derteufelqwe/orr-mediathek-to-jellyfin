@@ -1,7 +1,6 @@
 import path from 'node:path';
+import { FORBIDDEN_IN_NAME } from '../shared/naming.ts';
 import { AppError } from './errors.ts';
-
-const FORBIDDEN_IN_SEGMENT = /[<>:"\\|?*\p{Cc}]/u;
 
 /**
  * Resolves a slash separated path inside `root`. Anything that could leave the
@@ -10,8 +9,7 @@ const FORBIDDEN_IN_SEGMENT = /[<>:"\\|?*\p{Cc}]/u;
 export function resolveInside(root: string, relative: string): string {
 	const segments = relative.split('/');
 	const invalid = segments.some(
-		(segment) =>
-			!segment || segment === '.' || segment === '..' || FORBIDDEN_IN_SEGMENT.test(segment)
+		(segment) => !segment || segment === '.' || segment === '..' || FORBIDDEN_IN_NAME.test(segment)
 	);
 	const base = path.resolve(root);
 	const resolved = path.resolve(base, ...segments);

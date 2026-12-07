@@ -12,7 +12,7 @@
 	let { items }: { items: MediaItem[] } = $props();
 </script>
 
-<ul>
+<ul class="plain-list">
 	{#each items as item (item.id)}
 		{@const href = resolve('/titel/[source=source]/[id]', titleParams(item.id))}
 		<li>
@@ -25,7 +25,9 @@
 					<span>{itemSubtitle(item)}</span>
 					{#if item.type !== 'series'}
 						{#if item.channel}<span>{item.channel}</span>{/if}
-						<span>{formatDuration(item.durationSeconds)}</span>
+						{#if item.durationSeconds !== null}
+							<span>{formatDuration(item.durationSeconds)}</span>
+						{/if}
 						{#if item.airedAt}<span>Gesendet am {formatDate(item.airedAt)}</span>{/if}
 					{/if}
 				</div>
@@ -41,9 +43,6 @@
 
 <style>
 	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
 		border-top: 1px solid var(--line);
 	}
 	li {

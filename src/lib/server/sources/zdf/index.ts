@@ -1,5 +1,7 @@
+import { allEpisodes } from '../../../shared/seasons.ts';
 import type { ItemDetail, MediaItem, SearchTerms } from '../../../shared/types.ts';
-import { AppError } from '../../errors.ts';
+import { noVideo } from '../../errors.ts';
+import { asFilm } from '../items.ts';
 import type { ResolvedStreams, Source, SourcePage } from '../source.ts';
 import { ZdfClient } from './client.ts';
 import { episodeNumbers } from './graphql.ts';
@@ -20,39 +22,28 @@ export class ZdfSource implements Source {
 		return search(this.#client, terms, page ?? 1);
 	}
 
-	async detail(id: string): Promise<ItemDetail> {
-		const document = await this.#client.getDocument(id);
+	async detail(nativeId: string): Promise<ItemDetail> {
+		const document = await this.#client.getDocument(nativeId);
 
 		if (document.contentType !== 'brand') {
 			const item = mapItem(document);
-			if (!item) throw new AppError('Zu diesem Eintrag gibt es kein Video.', 404);
-			return { kind: 'video', item: await this.#numbered(item, id) };
+			if (!item) throw noVideo();
+			return { kind: 'video', item: await this.#numbered(item, nativeId) };
 		}
 
-		const series = await buildSeries(this.#client, id, document);
-		if (!series) throw new AppError('Diese Seite lässt sich nicht lesen.', 502);
+		const detail = await buildSeries(this.#client, nativeId, document);
+		const film = isMovieBrandId(detail.series.id) ? allEpisodes(detail.seasons)[0] : undefined;
+		return film ? { kind: 'video', item: asFilm(film) } : { kind: 'series', ...detail };
+	}
 
-		// A film's landing page stands for its single video
-		if (isMovieBrandId(series.series.id)) {
-			const film = series.seasons.flatMap((season) => season.episodes)[0];
-			if (film) {
-				return {
-					kind: 'video',
-					item: { ...film, type: 'film', seriesId: null, seriesTitle: null }
-				};
-			}
-		}
-		return { kind: 'series', ...series };
+	async streams(nativeId: string): Promise<ResolvedStreams> {
+		return resolveStreams(this.#client, await this.#client.getDocument(nativeId));
 	}
 
 	/** Documents often lack the numbers that the downloaded file is named by. */
-	async #numbered(item: MediaItem, id: string): Promise<MediaItem> {
+	async #numbered(item: MediaItem, nativeId: string): Promise<MediaItem> {
 		if (item.type !== 'episode' || item.season !== null) return item;
-		const numbers = await episodeNumbers(this.#client, id).catch(() => null);
+		const numbers = await episodeNumbers(this.#client, nativeId).catch(() => null);
 		return numbers ? { ...item, ...numbers } : item;
-	}
-
-	async streams(id: string): Promise<ResolvedStreams> {
-		return resolveStreams(this.#client, await this.#client.getDocument(id));
 	}
 }

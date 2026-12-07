@@ -7,7 +7,7 @@ import type { SearchSort, SearchTerms, SearchType } from './types.ts';
 export const SOURCE_IDS = ['zdf', 'ard', 'arte'] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
-export interface SourceInfo {
+interface SourceInfo {
 	name: string;
 	shortName: string;
 	/** Shape of the site's own ids */
@@ -51,13 +51,19 @@ export const SOURCES: Record<SourceId, SourceInfo> = {
 
 export const itemKey = (source: SourceId, nativeId: string): string => `${source}:${nativeId}`;
 
+/** The two parts of a key, unchecked. The source is empty if there is no colon. */
+export function splitItemKey(key: string): { source: string; nativeId: string } {
+	const colon = key.indexOf(':');
+	return { source: key.slice(0, Math.max(0, colon)), nativeId: key.slice(colon + 1) };
+}
+
 /** Null if the source is unknown or the id cannot be one of its ids. */
 export function parseItemKey(key: string): { source: SourceId; nativeId: string } | null {
-	const colon = key.indexOf(':');
-	if (colon < 0) return null;
-	const source = SOURCE_IDS.find((id) => id === key.slice(0, colon));
-	const nativeId = key.slice(colon + 1);
-	return source && SOURCES[source].idPattern.test(nativeId) ? { source, nativeId } : null;
+	const parts = splitItemKey(key);
+	const source = SOURCE_IDS.find((id) => id === parts.source);
+	return source && SOURCES[source].idPattern.test(parts.nativeId)
+		? { source, nativeId: parts.nativeId }
+		: null;
 }
 
 const MISSING_TYPES: Record<SearchType, string> = {
@@ -81,6 +87,6 @@ export function unsupported(source: SourceId, terms: Omit<SearchTerms, 'q'>): st
 
 /** The route parameters of a title's page, e.g. "/titel/zdf/neuanfaenge-110" */
 export function titleParams(key: string): { source: SourceId; id: string } {
-	const colon = key.indexOf(':');
-	return { source: key.slice(0, colon) as SourceId, id: key.slice(colon + 1) };
+	const { source, nativeId } = splitItemKey(key);
+	return { source: source as SourceId, id: nativeId };
 }

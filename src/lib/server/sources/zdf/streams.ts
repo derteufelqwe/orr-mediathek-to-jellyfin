@@ -1,9 +1,10 @@
 /** Port of the reference tool's stream resolution (PTMD documents and quality options). */
-import { compareQuality } from '../../../shared/quality.ts';
 import type { AudioTrack } from '../../../shared/types.ts';
-import { AppError } from '../../errors.ts';
-import { parseMasterPlaylist, type HlsMaster } from '../../hls.ts';
-import { availableTracks, type ResolvedQuality, type ResolvedStreams } from '../source.ts';
+import { noStream } from '../../errors.ts';
+import type { HlsMaster } from '../../hls.ts';
+import { httpsOnly } from '../items.ts';
+import type { ResolvedQuality, ResolvedStreams } from '../source.ts';
+import { hlsQuality, loadMaster, resolvedStreams } from '../streams.ts';
 import { API_ORIGIN, type ZdfClient } from './client.ts';
 import { PTMD_TEMPLATE, TARGET, type RawDocument, type RawPtmd } from './raw-types.ts';
 
@@ -16,12 +17,11 @@ export function ptmdUrl(document: RawDocument): string {
 	if (template) return new URL(template.replace('{playerId}', PLAYER_ID), API_ORIGIN).href;
 	const extId = stream?.extId ?? video?.extId;
 	if (extId) return `${API_ORIGIN}/tmd/2/${PLAYER_ID}/vod/ptmd/mediathek/${extId}`;
-	throw new AppError('Zu diesem Titel gibt es kein abspielbares Video.', 404);
+	throw noStream();
 }
 
 interface Candidate {
 	url: string;
-	mimeType: string;
 	score: number;
 }
 
@@ -40,16 +40,15 @@ export function listQualityUrls(ptmd: RawPtmd, audio: AudioTrack): Map<string, C
 				audio === 'main'
 					? (tracks.find((entry) => entry.class === 'main') ?? tracks[0])
 					: tracks.find((entry) => entry.class === audio);
-			const url = track?.uri;
-			if (!quality.quality || !url?.startsWith('https://')) continue;
+			const url = httpsOnly(track?.uri);
+			if (!quality.quality || !url) continue;
 
-			const mimeType = format.mimeType ?? '';
 			const score =
 				(format.isAdaptive ? 0 : 4) +
-				(mimeType === 'video/mp4' ? 2 : 0) +
-				(mimeType === 'video/webm' ? 1 : 0);
+				(format.mimeType === 'video/mp4' ? 2 : 0) +
+				(format.mimeType === 'video/webm' ? 1 : 0);
 			if (score > (best.get(quality.quality)?.score ?? -1)) {
-				best.set(quality.quality, { url, mimeType, score });
+				best.set(quality.quality, { url, score });
 			}
 		}
 	}
@@ -73,21 +72,12 @@ export function buildStreams(ptmd: RawPtmd, master: HlsMaster | null): ResolvedS
 	const mainRenditions = master?.audio.filter((entry) => !entry.isAudioDescription) ?? [];
 	const mainRendition = mainRenditions.find((entry) => entry.isDefault) ?? mainRenditions[0];
 
-	const adaptive: ResolvedQuality[] = (master?.variants ?? []).map((variant) => ({
-		id: variant.label,
-		kind: 'hls',
-		height: variant.height,
-		sizeBytes: durationSeconds
-			? Math.round((variant.averageBandwidth / 8) * durationSeconds)
-			: null,
-		stream: {
-			kind: 'hls',
-			tracks: {
-				main: { video: variant.url, audio: mainRendition?.url },
-				ad: adRendition ? { video: variant.url, audio: adRendition.url } : undefined
-			}
-		}
-	}));
+	const adaptive = (master?.variants ?? []).map((variant) =>
+		hlsQuality(variant, durationSeconds, {
+			main: { video: variant.url, audio: mainRendition?.url },
+			ad: adRendition ? { video: variant.url, audio: adRendition.url } : undefined
+		})
+	);
 
 	const files: ResolvedQuality[] = [...main]
 		.filter(([, candidate]) => !isPlaylist(candidate.url))
@@ -106,15 +96,8 @@ export function buildStreams(ptmd: RawPtmd, master: HlsMaster | null): ResolvedS
 			};
 		});
 
-	const qualities = [...adaptive, ...files].sort(compareQuality);
 	const captions = ptmd.captions?.find((entry) => entry.format === 'webvtt' && entry.uri);
-
-	return {
-		qualities,
-		audioTracks: availableTracks(qualities),
-		captionsUrl: captions?.uri?.startsWith('https://') ? captions.uri : null,
-		durationSeconds
-	};
+	return resolvedStreams([...adaptive, ...files], httpsOnly(captions?.uri), durationSeconds);
 }
 
 export async function resolveStreams(
@@ -126,11 +109,8 @@ export async function resolveStreams(
 	const masterUrl =
 		urls.get('auto')?.url ?? [...urls.values()].find((entry) => isPlaylist(entry.url))?.url;
 
+	// Like the reference tool: without the playlist, the direct files still work
 	let master: HlsMaster | null = null;
-	if (masterUrl && isPlaylist(masterUrl)) {
-		// Like the reference tool: without the playlist, the direct files still work
-		const playlist = await client.getText(masterUrl).catch(() => null);
-		if (playlist) master = parseMasterPlaylist(playlist, masterUrl);
-	}
+	if (masterUrl && isPlaylist(masterUrl)) master = await loadMaster(client, masterUrl);
 	return buildStreams(ptmd, master);
 }

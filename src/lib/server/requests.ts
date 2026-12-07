@@ -1,15 +1,30 @@
 /** Validation of everything the browser sends. */
-import { parseItemKey, SOURCE_IDS } from '../shared/sources.ts';
-import type {
-	DownloadOptions,
-	DownloadRequest,
-	Metadata,
-	SearchCursor,
-	SearchQuery,
-	SearchSort,
-	SearchType
+import { MAX_QUERY_LENGTH, MAX_SERIES_EPISODES } from '../shared/limits.ts';
+import { itemKey, parseItemKey, SOURCE_IDS, type SourceId } from '../shared/sources.ts';
+import {
+	AUDIO_TRACKS,
+	JOB_ACTIONS,
+	LIBRARY_FOLDERS,
+	SEARCH_SORTS,
+	SEARCH_TYPES,
+	type DownloadOptions,
+	type DownloadRequest,
+	type JobAction,
+	type Metadata,
+	type SearchCursor,
+	type SearchQuery
 } from '../shared/types.ts';
 import { AppError } from './errors.ts';
+
+/** The longest key a source's id pattern allows */
+const MAX_KEY_LENGTH = 305;
+const MAX_TEXT_LENGTH = 500;
+const MAX_PLOT_LENGTH = 10_000;
+/** Names are checked more closely later; this only keeps nonsense out */
+const MAX_FILE_NAME_LENGTH = 255;
+const MAX_NAMING_LENGTH = 150;
+const MAX_QUALITY_LENGTH = 20;
+const MAX_PAGE = 500;
 
 const invalid = (what: string) => new AppError(`Ungültige Anfrage: ${what}`);
 
@@ -18,7 +33,7 @@ function object(value: unknown, what: string): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
-function text(value: unknown, what: string, max = 500): string {
+function text(value: unknown, what: string, max = MAX_TEXT_LENGTH): string {
 	if (typeof value !== 'string' || value.length > max) throw invalid(what);
 	return value;
 }
@@ -34,16 +49,34 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: st
 }
 
 export function itemId(value: unknown): string {
-	const id = text(value, 'id', 305);
+	const id = text(value, 'id', MAX_KEY_LENGTH);
 	if (!parseItemKey(id)) throw invalid('id');
 	return id;
+}
+
+export const itemIdFromParams = (params: { source: string; id: string }): string =>
+	itemId(itemKey(params.source as SourceId, params.id));
+
+/** The body of a request that moves one unit of the queue to the place of another */
+export function reorderRequest(value: unknown): { from: string; to: string } {
+	const { from, to } = (value ?? {}) as { from?: unknown; to?: unknown };
+	if (typeof from !== 'string' || typeof to !== 'string') {
+		throw new AppError('Ungültige Anfrage.');
+	}
+	return { from, to };
+}
+
+export function jobAction(value: unknown): JobAction {
+	const { action } = (value ?? {}) as { action?: unknown };
+	if (!JOB_ACTIONS.includes(action as JobAction)) throw new AppError('Unbekannte Aktion.');
+	return action as JobAction;
 }
 
 function options(value: unknown): DownloadOptions {
 	const raw = object(value, 'options');
 	return {
-		quality: text(raw.quality, 'quality', 20),
-		audio: oneOf(raw.audio, ['main', 'ad'], 'audio'),
+		quality: text(raw.quality, 'quality', MAX_QUALITY_LENGTH),
+		audio: oneOf(raw.audio, AUDIO_TRACKS, 'audio'),
 		subtitles: flag(raw.subtitles, 'subtitles'),
 		writeNfo: flag(raw.writeNfo, 'writeNfo')
 	};
@@ -57,7 +90,7 @@ function metadata(value: unknown): Metadata {
 		title: text(raw.title, 'title'),
 		year: year as number | null,
 		genre: text(raw.genre, 'genre'),
-		plot: text(raw.plot, 'plot', 10_000)
+		plot: text(raw.plot, 'plot', MAX_PLOT_LENGTH)
 	};
 }
 
@@ -67,14 +100,16 @@ export function downloadRequest(value: unknown): DownloadRequest {
 		return {
 			kind: 'single',
 			itemId: itemId(raw.itemId),
-			fileName: text(raw.fileName, 'fileName', 255),
-			folder: oneOf(raw.folder, ['movies', 'shows', 'clips'], 'folder'),
+			fileName: text(raw.fileName, 'fileName', MAX_FILE_NAME_LENGTH),
+			folder: oneOf(raw.folder, LIBRARY_FOLDERS, 'folder'),
 			options: options(raw.options),
 			metadata: metadata(raw.metadata)
 		};
 	}
 	if (raw.kind === 'series') {
-		if (!Array.isArray(raw.episodeIds) || raw.episodeIds.length > 2000) throw invalid('episodeIds');
+		if (!Array.isArray(raw.episodeIds) || raw.episodeIds.length > MAX_SERIES_EPISODES) {
+			throw invalid('episodeIds');
+		}
 		const naming = object(raw.naming, 'naming');
 		return {
 			kind: 'series',
@@ -82,9 +117,9 @@ export function downloadRequest(value: unknown): DownloadRequest {
 			episodeIds: raw.episodeIds.map(itemId),
 			label: text(raw.label, 'label'),
 			naming: {
-				seriesTitle: text(naming.seriesTitle, 'seriesTitle', 150),
-				seriesFolder: text(naming.seriesFolder, 'seriesFolder', 150),
-				pattern: text(naming.pattern, 'pattern', 150),
+				seriesTitle: text(naming.seriesTitle, 'seriesTitle', MAX_NAMING_LENGTH),
+				seriesFolder: text(naming.seriesFolder, 'seriesFolder', MAX_NAMING_LENGTH),
+				pattern: text(naming.pattern, 'pattern', MAX_NAMING_LENGTH),
 				seasonFolders: flag(naming.seasonFolders, 'seasonFolders'),
 				skipExisting: flag(naming.skipExisting, 'skipExisting')
 			},
@@ -107,7 +142,7 @@ function cursor(value: string | null): SearchCursor | null {
 	for (const part of value.split(',')) {
 		const [id, number = '', ...rest] = part.split(':');
 		const page = Number(number);
-		if (rest.length || !/^\d{1,3}$/.test(number) || page > 500) throw invalid('cursor');
+		if (rest.length || !/^\d{1,3}$/.test(number) || page > MAX_PAGE) throw invalid('cursor');
 		pages[oneOf(id, SOURCE_IDS, 'cursor')] = page;
 	}
 	return pages;
@@ -115,15 +150,11 @@ function cursor(value: string | null): SearchCursor | null {
 
 export function searchQuery(params: URLSearchParams): SearchQuery {
 	return {
-		q: text(params.get('q')?.trim() ?? '', 'q', 200),
-		type: oneOf<SearchType>(
-			params.get('type') ?? 'all',
-			['all', 'series', 'video', 'clip'],
-			'type'
-		),
+		q: text(params.get('q')?.trim() ?? '', 'q', MAX_QUERY_LENGTH),
+		type: oneOf(params.get('type') ?? 'all', SEARCH_TYPES, 'type'),
 		audioDescription: params.get('ad') === '1',
 		subtitles: params.get('ut') === '1',
-		sort: oneOf<SearchSort>(params.get('sort') ?? 'relevance', ['relevance', 'date'], 'sort'),
+		sort: oneOf(params.get('sort') ?? 'relevance', SEARCH_SORTS, 'sort'),
 		sources: sources(params.get('src')),
 		cursor: cursor(params.get('cursor'))
 	};

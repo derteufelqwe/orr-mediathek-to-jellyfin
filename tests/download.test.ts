@@ -4,16 +4,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { ffmpegArguments } from '../src/lib/server/download/ffmpeg.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { failureDetail, ffmpegArguments } from '../src/lib/server/download/ffmpeg.ts';
 import { episodeNfo, movieNfo } from '../src/lib/server/download/nfo.ts';
-import {
-	downloadRanged,
-	partStatePath,
-	type TransferProgress
-} from '../src/lib/server/download/ranged.ts';
+import { downloadRanged } from '../src/lib/server/download/ranged.ts';
 import { createRunner } from '../src/lib/server/download/runner.ts';
 import { vttToSrt } from '../src/lib/server/download/subtitles.ts';
+import type { TransferProgress } from '../src/lib/server/download/transfer.ts';
+import { partStatePath } from '../src/lib/server/download/work-files.ts';
 import type { ResolvedStreams } from '../src/lib/server/sources/source.ts';
 import type { Job } from '../src/lib/shared/types.ts';
 import { item, newJob, temporaryDirectories } from './helpers.ts';
@@ -129,6 +127,24 @@ describe('ranged download', () => {
 		expect(progress.at(-1)?.resumable).toBe(false);
 	});
 
+	it('gives up on a server that never answers', async () => {
+		vi.useFakeTimers();
+		const silent: typeof fetch = (_, init) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+			});
+		const download = downloadRanged('https://host/video.mp4', 'unused', {
+			connections: 1,
+			signal: new AbortController().signal,
+			onProgress: () => {},
+			fetchImpl: silent
+		});
+		const failed = expect(download).rejects.toThrow('Zeitüberschreitung');
+		await vi.advanceTimersByTimeAsync(60_000);
+		await failed;
+		vi.useRealTimers();
+	});
+
 	it('stops when aborted', async () => {
 		const { url } = await serve();
 		const file = path.join(await temporaryDirectory(), 'a.part');
@@ -238,6 +254,13 @@ describe('ffmpeg arguments', () => {
 			'-protocol_whitelist file -allowed_extensions ts -i video.m3u8 -map 0:v:0 -map 0:a:0?'
 		);
 		expect(args.join(' ')).not.toContain('http');
+	});
+});
+
+describe('ffmpeg failures', () => {
+	it('quotes the last line, or the exit code if there is none', () => {
+		expect(failureDetail('first\nlast\n', 1)).toBe('last');
+		expect(failureDetail(' \n', 187)).toBe('Code 187');
 	});
 });
 

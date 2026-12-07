@@ -1,6 +1,8 @@
 /** Turns ZDF documents and teasers into the app's `MediaItem`. */
 import { itemKey } from '../../../shared/sources.ts';
 import type { MediaItem, MediaType } from '../../../shared/types.ts';
+import { baseItem, featureFlags, httpsOnly, onSite, parseFsk, UNTITLED } from '../items.ts';
+import { SITE_ORIGIN } from './client.ts';
 import { BRAND, SEASON, SHARING_URL, TARGET, type RawDocument } from './raw-types.ts';
 
 const THUMBNAIL_LAYOUTS = ['768x432', '640x360', '1280x720', '384x216'];
@@ -47,7 +49,7 @@ function pickImage(document: RawDocument, preferred: string[]): string | null {
 	const layouts = document.teaserImageRef?.layouts;
 	if (!layouts) return null;
 	const url = preferred.map((key) => layouts[key]).find(Boolean) ?? Object.values(layouts)[0];
-	return url?.startsWith('https://') ? url : null;
+	return httpsOnly(url);
 }
 
 /** Returns null for documents that are neither a series nor a playable video. */
@@ -60,16 +62,11 @@ export function mapItem(document: RawDocument): MediaItem | null {
 	const brand = document[BRAND]?.[TARGET];
 	const hasSeries = type === 'episode' || type === 'clip';
 	const numbers = type === 'episode' ? episodeInfo(document) : null;
-	const fsk = /\d+/.exec(String(programme?.fsk ?? video?.fsk ?? ''))?.[0];
-
-	const pageUrl = document[SHARING_URL];
 
 	return {
-		id: itemKey('zdf', document.id),
-		source: 'zdf',
-		pageUrl: pageUrl?.startsWith('https://www.zdf.de/') ? pageUrl : null,
-		type,
-		title: (document.title ?? document.teaserHeadline ?? 'Ohne Titel').trim(),
+		...baseItem('zdf', document.id, type),
+		pageUrl: onSite(document[SHARING_URL], SITE_ORIGIN),
+		title: (document.title ?? document.teaserHeadline ?? UNTITLED).trim(),
 		description: (document.leadParagraph ?? document.teasertext ?? '').trim(),
 		imageUrl: pickImage(document, THUMBNAIL_LAYOUTS),
 		posterUrl: pickImage(document, POSTER_LAYOUTS),
@@ -82,9 +79,8 @@ export function mapItem(document: RawDocument): MediaItem | null {
 		airedAt: type === 'series' ? null : (document.editorialDate ?? null),
 		availableUntil: document.endDate ?? video?.visibleTo ?? null,
 		genre: programme?.genre?.trim() || null,
-		fsk: fsk === undefined ? null : Number(fsk),
+		fsk: parseFsk(programme?.fsk ?? video?.fsk),
 		year: toNumber(programme?.year),
-		hasAudioDescription: video?.attrs?.includes('AD') ?? false,
-		hasSubtitles: video?.attrs?.includes('UT') ?? false
+		...featureFlags(video?.attrs)
 	};
 }

@@ -1,4 +1,5 @@
 /** Minimal reader for HLS master and media playlists. */
+import type { AudioTrack } from '../shared/types.ts';
 
 export interface HlsVariant {
 	/** "1080p50", "540p" */
@@ -11,7 +12,7 @@ export interface HlsVariant {
 	url: string;
 }
 
-export interface HlsAudio {
+interface HlsAudio {
 	name: string;
 	/** "de", "fra"; empty if the playlist does not say */
 	language: string;
@@ -40,10 +41,30 @@ export interface HlsMaster {
 
 export const isGerman = (language: string): boolean => /^(de|deu|ger)\b/i.test(language);
 
+const playlistLines = (playlist: string): string[] =>
+	playlist.split(/\r?\n/).map((line) => line.trim());
+
+const isUri = (line: string) => line !== '' && !line.startsWith('#');
+
+/** The addresses a playlist lists, as written */
+export const playlistUris = (playlist: string): string[] => playlistLines(playlist).filter(isUri);
+
+/** The absolute address, or null if it is not an HTTPS one */
+export function resolveHttps(reference: string, base: string): string | null {
+	const url = new URL(reference, base);
+	return url.protocol === 'https:' ? url.href : null;
+}
+
+/** The lines of a playlist that is complete, which live streams are not */
+function finishedLines(playlist: string): string[] | null {
+	const lines = playlistLines(playlist);
+	return lines.includes('#EXT-X-ENDLIST') ? lines : null;
+}
+
 /** The German rendition with or without audio description, else another language's. */
-export function pickAudio(master: HlsMaster, described: boolean): HlsAudio | undefined {
+export function pickAudio(master: HlsMaster, track: AudioTrack): HlsAudio | undefined {
 	const fitting = master.audio.filter(
-		(entry) => entry.isAudioDescription === described && !entry.isClearSpeech
+		(entry) => entry.isAudioDescription === (track === 'ad') && !entry.isClearSpeech
 	);
 	const german = fitting.filter((entry) => isGerman(entry.language));
 	const choice = german.length ? german : fitting;
@@ -60,7 +81,7 @@ function attributes(line: string): Map<string, string> {
 	);
 }
 
-export interface HlsSegment {
+interface HlsSegment {
 	url: string;
 	/** Seconds */
 	duration: number;
@@ -80,8 +101,8 @@ const MAX_SEGMENTS = 20_000;
  * anything else (live, encrypted, byte ranges, fragmented MP4), which is left to ffmpeg.
  */
 export function parseMediaPlaylist(playlist: string, playlistUrl: string): HlsMedia | null {
-	const lines = playlist.split(/\r?\n/).map((line) => line.trim());
-	if (!lines.includes('#EXT-X-ENDLIST')) return null;
+	const lines = finishedLines(playlist);
+	if (!lines) return null;
 
 	const segments: HlsSegment[] = [];
 	let duration = 0;
@@ -92,9 +113,9 @@ export function parseMediaPlaylist(playlist: string, playlistUrl: string): HlsMe
 				if (attributes(line).get('METHOD') !== 'NONE') return null;
 			} else if (line.startsWith('#EXT-X-BYTERANGE') || line.includes('URI=')) return null;
 		} else if (line) {
-			const url = new URL(line, playlistUrl);
-			if (url.protocol !== 'https:') return null;
-			segments.push({ url: url.href, duration });
+			const url = resolveHttps(line, playlistUrl);
+			if (!url) return null;
+			segments.push({ url, duration });
 			duration = 0;
 		}
 	}
@@ -112,8 +133,8 @@ export interface SingleFile {
  * fragmented MP4. That file can then simply be downloaded as a whole. Null otherwise.
  */
 export function parseSingleFilePlaylist(playlist: string, playlistUrl: string): SingleFile | null {
-	const lines = playlist.split(/\r?\n/).map((line) => line.trim());
-	if (!lines.includes('#EXT-X-ENDLIST')) return null;
+	const lines = finishedLines(playlist);
+	if (!lines) return null;
 
 	let file: string | null = null;
 	let end = 0;
@@ -122,10 +143,10 @@ export function parseSingleFilePlaylist(playlist: string, playlistUrl: string): 
 	/** Takes the next piece, written "length" or "length@offset", if it follows directly */
 	const take = (uri: string, range: string | null | undefined): boolean => {
 		const match = /^(\d+)(?:@(\d+))?$/.exec(range ?? '');
-		const url = new URL(uri, playlistUrl);
-		if (!match || url.protocol !== 'https:' || (file && url.href !== file)) return false;
+		const url = resolveHttps(uri, playlistUrl);
+		if (!match || !url || (file && url !== file)) return false;
 		if (match[2] !== undefined && Number(match[2]) !== end) return false;
-		file = url.href;
+		file = url;
 		end += Number(match[1]);
 		return true;
 	};
@@ -157,58 +178,72 @@ function preferred(candidate: HlsVariant, current: HlsVariant | undefined): bool
 	return candidate.bandwidth > current.bandwidth;
 }
 
+function readAudio(attrs: Map<string, string>, url: string): HlsAudio {
+	const name = attrs.get('NAME') ?? '';
+	const traits = attrs.get('CHARACTERISTICS') ?? '';
+	return {
+		name,
+		language: attrs.get('LANGUAGE') ?? '',
+		isDefault: attrs.get('DEFAULT') === 'YES',
+		isAudioDescription: /deskription|description/i.test(name) || traits.includes('describes-video'),
+		isClearSpeech:
+			/klare sprache/i.test(name) || traits.includes('enhances-speech-intelligibility'),
+		url
+	};
+}
+
+function readSubtitle(attrs: Map<string, string>, url: string): HlsSubtitle {
+	return {
+		name: attrs.get('NAME') ?? '',
+		language: attrs.get('LANGUAGE') ?? '',
+		forced: attrs.get('FORCED') === 'YES',
+		url
+	};
+}
+
+/** Null for variants without a picture size, such as audio only ones */
+function readVariant(attrs: Map<string, string>, url: string): HlsVariant | null {
+	const resolution = /^(\d+)x(\d+)$/.exec(attrs.get('RESOLUTION') ?? '');
+	if (!resolution) return null;
+	const width = Number(resolution[1]);
+	const height = Number(resolution[2]);
+	const fps = Math.round(Number(attrs.get('FRAME-RATE') ?? 0));
+	const bandwidth = Number(attrs.get('BANDWIDTH')) || width * height;
+	return {
+		label: fps > 30 ? `${height}p${fps}` : `${height}p`,
+		height,
+		bandwidth,
+		averageBandwidth: Number(attrs.get('AVERAGE-BANDWIDTH')) || bandwidth,
+		codecs: attrs.get('CODECS') ?? '',
+		url
+	};
+}
+
 export function parseMasterPlaylist(playlist: string, masterUrl: string): HlsMaster {
-	const lines = playlist.split(/\r?\n/).map((line) => line.trim());
+	const lines = playlistLines(playlist);
 	const variants = new Map<string, HlsVariant>();
 	const audio = new Map<string, HlsAudio>();
 	const subtitles: HlsSubtitle[] = [];
+	const absolute = (reference: string) => new URL(reference, masterUrl).href;
 
-	lines.forEach((line, index) => {
+	for (const [index, line] of lines.entries()) {
 		if (line.startsWith('#EXT-X-MEDIA:')) {
 			const attrs = attributes(line);
 			const uri = attrs.get('URI');
-			if (!uri) return;
-			const name = attrs.get('NAME') ?? '';
-			const language = attrs.get('LANGUAGE') ?? '';
-			const url = new URL(uri, masterUrl).href;
-			if (attrs.get('TYPE') === 'SUBTITLES') {
-				subtitles.push({ name, language, forced: attrs.get('FORCED') === 'YES', url });
+			if (!uri) continue;
+			if (attrs.get('TYPE') === 'SUBTITLES') subtitles.push(readSubtitle(attrs, absolute(uri)));
+			if (attrs.get('TYPE') === 'AUDIO') {
+				const rendition = readAudio(attrs, absolute(uri));
+				audio.set(rendition.name, rendition);
 			}
-			if (attrs.get('TYPE') !== 'AUDIO') return;
-			const traits = attrs.get('CHARACTERISTICS') ?? '';
-			audio.set(name, {
-				name,
-				language,
-				isDefault: attrs.get('DEFAULT') === 'YES',
-				isAudioDescription:
-					/deskription|description/i.test(name) || traits.includes('describes-video'),
-				isClearSpeech:
-					/klare sprache/i.test(name) || traits.includes('enhances-speech-intelligibility'),
-				url
-			});
+		} else if (line.startsWith('#EXT-X-STREAM-INF:')) {
+			const target = lines.slice(index + 1).find(isUri);
+			const variant = target ? readVariant(attributes(line), absolute(target)) : null;
+			if (variant && preferred(variant, variants.get(variant.label))) {
+				variants.set(variant.label, variant);
+			}
 		}
-		if (!line.startsWith('#EXT-X-STREAM-INF:')) return;
-
-		const attrs = attributes(line);
-		const resolution = /^(\d+)x(\d+)$/.exec(attrs.get('RESOLUTION') ?? '');
-		const target = lines.slice(index + 1).find((next) => next && !next.startsWith('#'));
-		if (!resolution || !target) return;
-
-		const width = Number(resolution[1]);
-		const height = Number(resolution[2]);
-		const fps = Math.round(Number(attrs.get('FRAME-RATE') ?? 0));
-		const label = fps > 30 ? `${height}p${fps}` : `${height}p`;
-		const bandwidth = Number(attrs.get('BANDWIDTH')) || width * height;
-		const variant: HlsVariant = {
-			label,
-			height,
-			bandwidth,
-			averageBandwidth: Number(attrs.get('AVERAGE-BANDWIDTH')) || bandwidth,
-			codecs: attrs.get('CODECS') ?? '',
-			url: new URL(target, masterUrl).href
-		};
-		if (preferred(variant, variants.get(label))) variants.set(label, variant);
-	});
+	}
 
 	return {
 		variants: [...variants.values()].sort((a, b) => b.bandwidth - a.bandwidth),

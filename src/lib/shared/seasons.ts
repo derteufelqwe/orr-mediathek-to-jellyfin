@@ -1,10 +1,12 @@
-import type { MediaItem, Season } from '../../shared/types.ts';
+import type { MediaItem, Season } from './types.ts';
 
 /** Numbered seasons in order, then the episodes without one, newest first. */
 export function groupSeasons(episodes: MediaItem[]): Season[] {
 	const groups = new Map<number | null, MediaItem[]>();
 	for (const episode of episodes) {
-		groups.set(episode.season, [...(groups.get(episode.season) ?? []), episode]);
+		const group = groups.get(episode.season);
+		if (group) group.push(episode);
+		else groups.set(episode.season, [episode]);
 	}
 	const aired = (item: MediaItem) => item.airedAt ?? '';
 	return [...groups.entries()]
@@ -18,3 +20,10 @@ export function groupSeasons(episodes: MediaItem[]): Season[] {
 			)
 		}));
 }
+
+export const allEpisodes = (seasons: Season[]): MediaItem[] =>
+	seasons.flatMap((season) => season.episodes);
+
+/** Without the group of episodes that have no season number */
+export const numberedSeasons = (seasons: Season[]): Season[] =>
+	seasons.filter((season) => season.number !== null);

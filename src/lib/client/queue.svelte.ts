@@ -1,8 +1,10 @@
 /** The server's queue, mirrored through server-sent events. */
+import { percent } from '#lib/shared/format.ts';
 import type { Job, MediaItem, QueueSnapshot } from '#lib/shared/types.ts';
+import { countState, isPending } from '#lib/shared/units.ts';
 import { toast } from './toast.svelte.ts';
 
-export interface ItemStatus {
+interface ItemStatus {
 	tone: 'library' | 'active' | 'waiting' | 'failed';
 	text: string;
 }
@@ -13,13 +15,11 @@ class QueueStore {
 
 	library = $derived(new Set(this.snapshot.library));
 	#jobsByItem = $derived(new Map(this.snapshot.jobs.map((job) => [job.item.id, job])));
-	pending = $derived(
-		new Set(
-			this.snapshot.jobs
-				.filter((job) => ['queued', 'active', 'paused'].includes(job.state))
-				.map((job) => job.item.id)
-		)
-	);
+	pending = $derived(new Set(this.snapshot.jobs.filter(isPending).map((job) => job.item.id)));
+	counts = $derived({
+		active: countState(this.snapshot.jobs, 'active'),
+		queued: countState(this.snapshot.jobs, 'queued')
+	});
 
 	canDownload(item: MediaItem): boolean {
 		return item.type === 'series' || (!this.library.has(item.id) && !this.pending.has(item.id));
@@ -28,7 +28,7 @@ class QueueStore {
 	statusOf(itemId: string): ItemStatus | null {
 		const job: Job | undefined = this.#jobsByItem.get(itemId);
 		if (job?.state === 'active') {
-			return { tone: 'active', text: `Wird geladen ${Math.floor(job.progress * 100)} %` };
+			return { tone: 'active', text: `Wird geladen ${percent(job.progress)} %` };
 		}
 		if (job?.state === 'queued') return { tone: 'waiting', text: 'In Warteschlange' };
 		if (job?.state === 'paused') return { tone: 'waiting', text: 'Pausiert' };

@@ -2,15 +2,15 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { remuxHls, RemuxOptions } from '../src/lib/server/download/ffmpeg.ts';
-import type { TransferProgress } from '../src/lib/server/download/ranged.ts';
+import type { remux, RemuxOptions } from '../src/lib/server/download/ffmpeg.ts';
+import type { TransferProgress } from '../src/lib/server/download/transfer.ts';
 import { createRunner } from '../src/lib/server/download/runner.ts';
 import {
 	downloadSegments,
 	loadPlaylists,
-	segmentDirectory,
 	type SegmentOptions
 } from '../src/lib/server/download/segments.ts';
+import { segmentDirectory } from '../src/lib/server/download/work-files.ts';
 import type { ResolvedStreams } from '../src/lib/server/sources/source.ts';
 import type { Job } from '../src/lib/shared/types.ts';
 import { newJob, temporaryDirectories } from './helpers.ts';
@@ -194,7 +194,7 @@ describe('adaptive download', () => {
 		const downloadDir = await temporaryDirectory();
 		const target = path.join(downloadDir, 'Filme', 'film', 'film.mp4');
 		const merges: { options: RemuxOptions; files: string[] }[] = [];
-		const remux: typeof remuxHls = async (remuxOptions) => {
+		const merge: typeof remux = async (remuxOptions) => {
 			const files = remuxOptions.cwd ? await readdir(remuxOptions.cwd) : [];
 			merges.push({ options: remuxOptions, files });
 			if (mergeFails) throw new Error('merge failed');
@@ -220,7 +220,7 @@ describe('adaptive download', () => {
 			ffmpegPath: 'ffmpeg',
 			connections: 2,
 			fetchImpl: fakeCdn(options).fetchImpl,
-			remux
+			remux: merge
 		});
 		const start = () => runner.run(job(), new AbortController().signal, () => {});
 		return { runner, start, merges, target };

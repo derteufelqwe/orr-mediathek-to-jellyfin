@@ -3,9 +3,8 @@
  * `pnpm smoke "Der Bergdoktor"`, `pnpm smoke --source ard "Babylon Berlin"`
  */
 import { Catalog } from '../src/lib/server/catalog.ts';
-import { ArdSource } from '../src/lib/server/sources/ard/index.ts';
-import { ArteSource } from '../src/lib/server/sources/arte/index.ts';
-import { ZdfSource } from '../src/lib/server/sources/zdf/index.ts';
+import { searchQuery } from '../src/lib/server/requests.ts';
+import { createSources } from '../src/lib/server/sources/index.ts';
 import { SOURCE_IDS } from '../src/lib/shared/sources.ts';
 import type { SearchQuery } from '../src/lib/shared/types.ts';
 
@@ -15,16 +14,9 @@ const chosen = flag < 0 ? undefined : args.splice(flag, 2)[1];
 const sources = SOURCE_IDS.filter((id) => !chosen || id === chosen);
 if (!sources.length) throw new Error(`Unknown source: ${chosen}`);
 
-const catalog = new Catalog([new ZdfSource(), new ArdSource(), new ArteSource()]);
-const base: SearchQuery = {
-	q: args[0] ?? 'Der Bergdoktor',
-	type: 'all',
-	audioDescription: false,
-	subtitles: false,
-	sort: 'relevance',
-	sources,
-	cursor: null
-};
+const catalog = new Catalog(createSources());
+const q = args[0] ?? 'Der Bergdoktor';
+const base: SearchQuery = { ...searchQuery(new URLSearchParams({ q })), sources };
 
 const variants: [string, Partial<SearchQuery>][] = [
 	['all', {}],

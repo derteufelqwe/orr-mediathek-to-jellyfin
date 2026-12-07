@@ -1,19 +1,20 @@
 /** The download queue: scheduling, state changes, persistence and notifications. */
-import type { Batch, Job, QueueSnapshot } from '../../shared/types.ts';
-import { moveUnit } from '../../shared/units.ts';
+import type { Batch, Job, JobSpec, QueueSnapshot } from '../../shared/types.ts';
+import { isPending, moveUnit } from '../../shared/units.ts';
 import { AppError, errorMessage } from '../errors.ts';
+import type { JsonStore } from '../json-store.ts';
 import type { Library } from '../library.ts';
 import { upgradeItem } from '../migrate.ts';
-import type { TransferProgress } from './ranged.ts';
 import type { JobRunner } from './runner.ts';
-import type { JsonStore } from './store.ts';
+import { speedMeter } from './speed.ts';
+import type { TransferProgress } from './transfer.ts';
 
 export interface QueueState {
 	jobs: Job[];
 	batches: Batch[];
 }
 
-export interface QueueDependencies {
+interface QueueDependencies {
 	runner: JobRunner;
 	library: Library;
 	store: JsonStore<QueueState>;
@@ -22,15 +23,8 @@ export interface QueueDependencies {
 	onFinished?: () => Promise<void>;
 }
 
-/** What a caller provides; the queue owns the remaining fields. */
-export type NewJob = Pick<
-	Job,
-	'item' | 'target' | 'options' | 'metadata' | 'series' | 'overwrite' | 'batchId'
->;
-
 const NOTIFY_INTERVAL_MS = 500;
 const SAVE_DELAY_MS = 1000;
-const SPEED_WINDOW_MS = 1000;
 const MAX_FINISHED_JOBS = 100;
 
 interface Run {
@@ -38,8 +32,22 @@ interface Run {
 	finished: Promise<void>;
 }
 
-const isPending = (job: Job) =>
-	job.state === 'queued' || job.state === 'active' || job.state === 'paused';
+/** File systems may ignore case, so targets are compared that way */
+const targetKey = (job: JobSpec) => job.target.toLowerCase();
+
+const createJob = (spec: JobSpec): Job => ({
+	...spec,
+	id: crypto.randomUUID(),
+	state: 'queued',
+	progress: 0,
+	downloadedBytes: 0,
+	totalBytes: null,
+	bytesPerSecond: 0,
+	resolvedQuality: null,
+	resumable: false,
+	error: null,
+	warning: null
+});
 
 export class DownloadQueue {
 	readonly #dependencies: QueueDependencies;
@@ -88,47 +96,12 @@ export class DownloadQueue {
 		return () => this.#listeners.delete(listener);
 	}
 
-	add(jobs: NewJob[], batch: Batch | null = null): void {
-		const pending = this.#jobs.filter(isPending);
-		const targets = new Set(pending.map((job) => job.target.toLowerCase()));
-		const items = this.pendingItemIds();
-		for (const job of jobs) {
-			if (items.has(job.item.id)) {
-				throw new AppError(`„${job.item.title}“ ist schon in der Warteschlange.`, 409);
-			}
-			if (targets.has(job.target.toLowerCase())) {
-				throw new AppError(`Ein anderer Download schreibt schon nach ${job.target}.`, 409);
-			}
-			items.add(job.item.id);
-			targets.add(job.target.toLowerCase());
-		}
-
-		// New jobs replace older finished or failed entries for the same title
-		const ids = new Set(jobs.map((job) => job.item.id));
-		const replaced = this.#jobs.filter((job) => !isPending(job) && ids.has(job.item.id));
-		this.#jobs = this.#jobs.filter((job) => !replaced.includes(job));
-		for (const old of replaced) {
-			// A part file at the same target is left for the new job to continue
-			if (old.state === 'failed' && !targets.has(old.target.toLowerCase())) this.#discard(old);
-		}
+	add(jobs: JobSpec[], batch: Batch | null = null): void {
+		this.#assertNoConflicts(jobs);
+		this.#dropEarlierEntries(jobs);
 		if (batch) this.#batches.push(batch);
-		this.#jobs.push(
-			...jobs.map((job): Job => ({
-				...job,
-				id: crypto.randomUUID(),
-				state: 'queued',
-				progress: 0,
-				downloadedBytes: 0,
-				totalBytes: null,
-				bytesPerSecond: 0,
-				resolvedQuality: null,
-				resumable: false,
-				error: null,
-				warning: null
-			}))
-		);
-		this.#schedule();
-		this.#changed();
+		this.#jobs.push(...jobs.map(createJob));
+		this.#update();
 	}
 
 	pause(id: string): void {
@@ -138,16 +111,14 @@ export class DownloadQueue {
 		job.bytesPerSecond = 0;
 		if (!job.resumable) this.#resetProgress(job);
 		this.#runs.get(id)?.controller.abort();
-		this.#schedule();
-		this.#changed();
+		this.#update();
 	}
 
 	resume(id: string): void {
 		const job = this.#find(id);
 		if (job.state !== 'paused') return;
 		job.state = 'queued';
-		this.#schedule();
-		this.#changed();
+		this.#update();
 	}
 
 	retry(id: string): void {
@@ -156,8 +127,7 @@ export class DownloadQueue {
 		job.state = 'queued';
 		job.error = null;
 		if (!job.resumable) this.#resetProgress(job);
-		this.#schedule();
-		this.#changed();
+		this.#update();
 	}
 
 	remove(id: string): void {
@@ -167,8 +137,7 @@ export class DownloadQueue {
 		run?.controller.abort();
 		if (job.state !== 'done') this.#discard(job, run?.finished);
 		this.#pruneBatches();
-		this.#schedule();
-		this.#changed();
+		this.#update();
 	}
 
 	reorder(from: string, to: string): void {
@@ -187,6 +156,34 @@ export class DownloadQueue {
 		await this.#save();
 	}
 
+	/** No title is queued twice, and no two downloads write the same file. */
+	#assertNoConflicts(jobs: JobSpec[]): void {
+		const items = this.pendingItemIds();
+		const targets = new Set(this.#jobs.filter(isPending).map(targetKey));
+		for (const job of jobs) {
+			if (items.has(job.item.id)) {
+				throw new AppError(`„${job.item.title}“ ist schon in der Warteschlange.`, 409);
+			}
+			if (targets.has(targetKey(job))) {
+				throw new AppError(`Ein anderer Download schreibt schon nach ${job.target}.`, 409);
+			}
+			items.add(job.item.id);
+			targets.add(targetKey(job));
+		}
+	}
+
+	/** New jobs replace older finished or failed entries for the same title. */
+	#dropEarlierEntries(jobs: JobSpec[]): void {
+		const items = new Set(jobs.map((job) => job.item.id));
+		const targets = new Set(jobs.map(targetKey));
+		const replaced = this.#jobs.filter((job) => !isPending(job) && items.has(job.item.id));
+		this.#jobs = this.#jobs.filter((job) => !replaced.includes(job));
+		for (const old of replaced) {
+			// A part file at the same target is left for the new job to continue
+			if (old.state === 'failed' && !targets.has(targetKey(old))) this.#discard(old);
+		}
+	}
+
 	#find(id: string): Job {
 		const job = this.#jobs.find((candidate) => candidate.id === id);
 		if (!job) throw new AppError('Diesen Download gibt es nicht mehr.', 404);
@@ -202,9 +199,8 @@ export class DownloadQueue {
 	#discard(job: Job, stopped: Promise<void> = Promise.resolve()): void {
 		void stopped
 			.then(async () => {
-				const target = job.target.toLowerCase();
 				const shared = this.#jobs.some(
-					(other) => isPending(other) && other.target.toLowerCase() === target
+					(other) => isPending(other) && targetKey(other) === targetKey(job)
 				);
 				if (!shared) await this.#dependencies.runner.discard(job);
 			})
@@ -229,19 +225,10 @@ export class DownloadQueue {
 		job.error = null;
 		job.warning = null;
 
-		let sample = { time: Date.now(), bytes: job.downloadedBytes };
-		let measured = false;
+		const measure = speedMeter();
 		const onProgress = (progress: TransferProgress) => {
 			if (controller.signal.aborted) return;
-			const now = Date.now();
-			if (!measured) {
-				sample = { time: now, bytes: progress.downloadedBytes };
-				measured = true;
-			} else if (now - sample.time >= SPEED_WINDOW_MS) {
-				const delta = Math.max(0, progress.downloadedBytes - sample.bytes);
-				job.bytesPerSecond = Math.round((delta * 1000) / (now - sample.time));
-				sample = { time: now, bytes: progress.downloadedBytes };
-			}
+			job.bytesPerSecond = measure(progress.downloadedBytes) ?? job.bytesPerSecond;
 			job.progress = progress.fraction;
 			job.downloadedBytes = progress.downloadedBytes;
 			job.totalBytes = progress.totalBytes;
@@ -275,8 +262,7 @@ export class DownloadQueue {
 			})
 			.finally(() => {
 				this.#runs.delete(job.id);
-				this.#schedule();
-				this.#changed();
+				this.#update();
 				this.#reportFinished();
 			});
 
@@ -302,6 +288,12 @@ export class DownloadQueue {
 	#pruneBatches(): void {
 		const used = new Set(this.#jobs.map((job) => job.batchId));
 		this.#batches = this.#batches.filter((batch) => used.has(batch.id));
+	}
+
+	/** After a change of state: start what may start now, then tell everyone. */
+	#update(): void {
+		this.#schedule();
+		this.#changed();
 	}
 
 	/** State changes are published right away and saved soon after. */

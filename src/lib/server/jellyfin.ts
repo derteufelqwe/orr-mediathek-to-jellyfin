@@ -6,12 +6,13 @@ const TIMEOUT_MS = 5000;
 const STATUS_TTL_MS = 15_000;
 
 export class Jellyfin {
-	readonly #url: string | null;
-	readonly #apiKey: string | null;
+	readonly #url: string;
+	readonly #apiKey: string;
 	readonly #fetch: typeof fetch;
 	readonly #status = new TtlCache<boolean>(STATUS_TTL_MS);
 
-	constructor(url: string | null, apiKey: string | null, fetchImpl: typeof fetch = fetch) {
+	/** Empty strings if Jellyfin is not set up */
+	constructor(url: string, apiKey: string, fetchImpl: typeof fetch = fetch) {
 		this.#url = url;
 		this.#apiKey = apiKey;
 		this.#fetch = fetchImpl;
@@ -50,7 +51,7 @@ export class Jellyfin {
 
 	#request(path: string, method: 'GET' | 'POST'): Promise<Response> {
 		// Keeps a base path such as http://host/jellyfin
-		const base = this.#url?.endsWith('/') ? this.#url : `${this.#url}/`;
+		const base = this.#url.endsWith('/') ? this.#url : `${this.#url}/`;
 		return this.#fetch(new URL(path, base), {
 			method,
 			headers: { Authorization: `MediaBrowser Token="${this.#apiKey}"` },

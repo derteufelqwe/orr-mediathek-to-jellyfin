@@ -5,9 +5,7 @@
 	import { status } from '#lib/client/status.svelte.ts';
 	import Icon from './Icon.svelte';
 
-	const waiting = $derived(
-		queue.snapshot.jobs.filter((job) => job.state === 'active' || job.state === 'queued').length
-	);
+	const waiting = $derived(queue.counts.active + queue.counts.queued);
 	const onDownloads = $derived(page.url.pathname === resolve('/downloads'));
 
 	const jellyfin = $derived.by(() => {
@@ -111,6 +109,9 @@
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
+		background: var(--muted);
+	}
+	.dot.off {
 		background: var(--muted);
 	}
 	.dot.ok {

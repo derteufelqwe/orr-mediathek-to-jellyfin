@@ -1,17 +1,25 @@
 <script lang="ts">
 	import { count, daysLeft, formatDate } from '#lib/shared/format.ts';
+	import Meter from './Meter.svelte';
 
 	let { until }: { until: string | null } = $props();
 
-	const days = $derived(daysLeft(until));
-	const soon = $derived(days !== null && days <= 14);
+	const SOON_DAYS = 14;
 	/** The meter is full from half a year on */
-	const width = $derived(days === null ? 0 : Math.max(4, Math.min(100, days / 1.8)));
+	const FULL_METER_DAYS = 180;
+	/** So that it never looks empty */
+	const LEAST_FILL = 0.04;
+
+	const days = $derived(daysLeft(until));
+	const soon = $derived(days !== null && days <= SOON_DAYS);
+	const fill = $derived(
+		days === null ? 0 : Math.max(LEAST_FILL, Math.min(1, days / FULL_METER_DAYS))
+	);
 </script>
 
 {#if days !== null}
 	<div class="availability num" class:soon>
-		<span class="meter"><span style:width="{width}%"></span></span>
+		<span class="bar"><Meter fraction={fill} /></span>
 		{soon
 			? `Nur noch ${count(days, 'Tag', 'Tage')} verfügbar`
 			: `Verfügbar bis ${formatDate(until)}`}
@@ -23,23 +31,16 @@
 		font-size: 12px;
 		color: var(--muted);
 	}
-	.meter {
+	.bar {
 		display: block;
-		height: 3px;
 		margin-bottom: 3px;
-		overflow: hidden;
-		background: var(--line);
-		border-radius: 2px;
-	}
-	.meter span {
-		display: block;
-		height: 100%;
-		background: var(--muted);
+		--meter-radius: 2px;
+		--meter-color: var(--muted);
 	}
 	.soon {
 		color: var(--warn);
 	}
-	.soon .meter span {
-		background: var(--warn);
+	.soon .bar {
+		--meter-color: var(--warn);
 	}
 </style>

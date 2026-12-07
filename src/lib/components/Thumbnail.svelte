@@ -25,7 +25,7 @@
 		/>
 	{/if}
 	{#if showSource}
-		<span class="source"><SourceLogo source={item.source} size={14} /></span>
+		<span class="source"><SourceLogo source={item.source} /></span>
 	{/if}
 	{#if showDuration && item.durationSeconds !== null}
 		<span class="duration num">{formatDuration(item.durationSeconds)}</span>

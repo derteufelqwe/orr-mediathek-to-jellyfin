@@ -1,4 +1,4 @@
-/** Types shared between server and browser. Everything here is plain JSON. */
+/** Types shared between server and browser. All data described here is plain JSON. */
 
 import type { SourceId } from './sources.ts';
 
@@ -31,8 +31,10 @@ export interface MediaItem {
 	hasSubtitles: boolean;
 }
 
-export type SearchType = 'all' | 'series' | 'video' | 'clip';
-export type SearchSort = 'relevance' | 'date';
+export const SEARCH_TYPES = ['all', 'series', 'video', 'clip'] as const;
+export type SearchType = (typeof SEARCH_TYPES)[number];
+export const SEARCH_SORTS = ['relevance', 'date'] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number];
 
 export interface SearchTerms {
 	q: string;
@@ -63,6 +65,14 @@ export interface SearchResult {
 	failed: { source: SourceId; message: string }[];
 }
 
+export const EMPTY_SEARCH_RESULT: SearchResult = {
+	items: [],
+	total: 0,
+	next: null,
+	skipped: [],
+	failed: []
+};
+
 export interface Season {
 	/** null groups episodes published without season numbers */
 	number: number | null;
@@ -76,7 +86,8 @@ export interface SeriesDetail {
 
 export type ItemDetail = { kind: 'video'; item: MediaItem } | ({ kind: 'series' } & SeriesDetail);
 
-export type AudioTrack = 'main' | 'ad';
+export const AUDIO_TRACKS = ['main', 'ad'] as const;
+export type AudioTrack = (typeof AUDIO_TRACKS)[number];
 
 export interface QualityOption {
 	/** "1080p50" for adaptive streams, "veryhigh" or "mp4-720p" for direct files */
@@ -96,8 +107,9 @@ export interface StreamOptions {
 	durationSeconds: number | null;
 }
 
+export const LIBRARY_FOLDERS = ['movies', 'shows', 'clips'] as const;
 /** The kind of library a download goes to */
-export type LibraryFolder = 'movies' | 'shows' | 'clips';
+export type LibraryFolder = (typeof LIBRARY_FOLDERS)[number];
 
 /** The folder of each kind inside the download directory, as configured on the server */
 export type LibraryFolders = Record<LibraryFolder, string>;
@@ -147,17 +159,32 @@ export type DownloadRequest = SingleDownloadRequest | SeriesDownloadRequest;
 
 export type JobState = 'queued' | 'active' | 'paused' | 'failed' | 'done';
 
-export interface Job {
-	id: string;
+/** What the browser may ask a job to do */
+export const JOB_ACTIONS = ['pause', 'resume', 'retry'] as const;
+export type JobAction = (typeof JOB_ACTIONS)[number];
+
+/** What the NFO files say about the series of an episode */
+export interface JobSeries {
+	title: string;
+	description: string;
+	posterUrl: string | null;
+}
+
+/** What is to be downloaded and how; the queue adds the rest of a `Job`. */
+export interface JobSpec {
 	batchId: string | null;
 	item: MediaItem;
 	/** Path relative to the download directory, with forward slashes */
 	target: string;
 	options: DownloadOptions;
 	metadata: Metadata;
-	/** Present for episodes downloaded as part of a series */
-	series: { title: string; folder: string; description: string; posterUrl: string | null } | null;
+	/** Null for videos that are not filed under a series */
+	series: JobSeries | null;
 	overwrite: boolean;
+}
+
+export interface Job extends JobSpec {
+	id: string;
 	state: JobState;
 	/** 0 to 1 */
 	progress: number;

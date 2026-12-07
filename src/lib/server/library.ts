@@ -1,6 +1,6 @@
 /** Remembers what this app downloaded and whether those files still exist. */
 import { existsSync } from 'node:fs';
-import { JsonStore } from './download/store.ts';
+import { JsonStore } from './json-store.ts';
 import { upgradeId } from './migrate.ts';
 import { resolveInside } from './paths.ts';
 

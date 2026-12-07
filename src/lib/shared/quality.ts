@@ -42,3 +42,17 @@ export function selectQuality<T extends QualityOption>(options: readonly T[], wa
 		option.height === null ? Infinity : Math.abs(option.height - height);
 	return sorted.sort((a, b) => distance(a) - distance(b))[0] ?? best;
 }
+
+/**
+ * Typical average bit rates of the sites' streams in bits per second. Real sizes are only
+ * known per episode, so what is computed from these is an estimate.
+ */
+const BIT_RATES = { best: 5_300_000, '1080p': 5_300_000, '720p': 2_600_000, '360p': 560_000 };
+
+/** What can be wished for all episodes of a series at once */
+export type QualityPreference = keyof typeof BIT_RATES;
+
+export const QUALITY_PREFERENCES = Object.keys(BIT_RATES) as QualityPreference[];
+
+export const estimateBytes = (preference: QualityPreference, seconds: number): number =>
+	(BIT_RATES[preference] / 8) * seconds;

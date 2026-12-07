@@ -2,25 +2,21 @@
  * The ARD offers a separate address per audio version: an HLS playlist with all
  * resolutions and one MP4 file per resolution.
  */
-import { compareQuality } from '../../../shared/quality.ts';
-import type { AudioTrack } from '../../../shared/types.ts';
-import { AppError } from '../../errors.ts';
-import { parseMasterPlaylist, pickAudio, type HlsMaster, type HlsVariant } from '../../hls.ts';
-import {
-	availableTracks,
-	type AdaptiveTrack,
-	type ResolvedQuality,
-	type ResolvedStreams
-} from '../source.ts';
+import { AUDIO_TRACKS, type AudioTrack } from '../../../shared/types.ts';
+import { AppError, noStream } from '../../errors.ts';
+import { pickAudio, type HlsMaster, type HlsVariant } from '../../hls.ts';
+import { httpsOnly } from '../items.ts';
+import type { AdaptiveTrack, ResolvedQuality, ResolvedStreams } from '../source.ts';
+import { hlsQuality, loadMaster, resolvedStreams } from '../streams.ts';
 import type { ArdClient } from './client.ts';
 import type { RawItemPage, RawMedia, RawMediaCollection } from './raw-types.ts';
 
 const isPlaylist = (media: RawMedia) => media.mimeType === 'application/vnd.apple.mpegurl';
 
 /** The media of the normal picture, per audio track. Sign language is left out. */
-export function mediaByTrack(collection: RawMediaCollection): Record<AudioTrack, RawMedia[]> {
+function mediaByTrack(collection: RawMediaCollection): Record<AudioTrack, RawMedia[]> {
 	const media = (collection.streams?.find((stream) => stream.kind === 'main')?.media ?? []).filter(
-		(entry) => entry.url?.startsWith('https://')
+		(entry) => httpsOnly(entry.url)
 	);
 	const ofKind = (kind: string) =>
 		media.filter((entry) => (entry.audios?.[0]?.kind ?? 'standard') === kind);
@@ -34,8 +30,21 @@ export function mediaByTrack(collection: RawMediaCollection): Record<AudioTrack,
  * How one resolution is played from a playlist. Most carry the audio inside the video; a
  * few list it separately, and then it has to be fetched too.
  */
-function adaptive(variant: HlsVariant, master: HlsMaster, described: boolean): AdaptiveTrack {
-	return { video: variant.url, audio: pickAudio(master, described)?.url };
+const playedFrom = (variant: HlsVariant, master: HlsMaster, audio: AudioTrack): AdaptiveTrack => ({
+	video: variant.url,
+	audio: pickAudio(master, audio)?.url
+});
+
+/** The described version: from a playlist of its own, or a rendition in the main one */
+function describedTrack(
+	variant: HlsVariant,
+	main: HlsMaster,
+	described: HlsMaster | undefined
+): AdaptiveTrack | undefined {
+	const own = described?.variants.find((entry) => entry.label === variant.label);
+	if (described && own) return playedFrom(own, described, 'main');
+	if (main.audio.some((entry) => entry.isAudioDescription)) return playedFrom(variant, main, 'ad');
+	return undefined;
 }
 
 function captions(collection: RawMediaCollection): string | null {
@@ -43,37 +52,13 @@ function captions(collection: RawMediaCollection): string | null {
 		const url = collection.subtitles
 			?.find((entry) => entry.kind === kind && entry.languageCode === 'deu')
 			?.sources?.find((source) => source.kind === 'webvtt')?.url;
-		if (url?.startsWith('https://')) return url;
+		if (httpsOnly(url)) return httpsOnly(url);
 	}
 	return null;
 }
 
-export function buildStreams(
-	collection: RawMediaCollection,
-	masters: Partial<Record<AudioTrack, HlsMaster>>
-): ResolvedStreams {
-	const media = mediaByTrack(collection);
-	const durationSeconds = collection.meta?.durationSeconds ?? null;
-
-	const streams: ResolvedQuality[] = (masters.main?.variants ?? []).map((variant) => {
-		const main = masters.main as HlsMaster;
-		const adVariant = masters.ad?.variants.find((entry) => entry.label === variant.label);
-		let ad: AdaptiveTrack | undefined;
-		if (masters.ad && adVariant) ad = adaptive(adVariant, masters.ad, false);
-		else if (main.audio.some((entry) => entry.isAudioDescription)) {
-			ad = adaptive(variant, main, true);
-		}
-		return {
-			id: variant.label,
-			kind: 'hls',
-			height: variant.height,
-			sizeBytes: durationSeconds
-				? Math.round((variant.averageBandwidth / 8) * durationSeconds)
-				: null,
-			stream: { kind: 'hls', tracks: { main: adaptive(variant, main, false), ad } }
-		};
-	});
-
+/** One MP4 file per resolution */
+function fileQualities(media: Record<AudioTrack, RawMedia[]>): ResolvedQuality[] {
 	const files = new Map<number, ResolvedQuality>();
 	for (const entry of media.main) {
 		const height = entry.maxVResolutionPx;
@@ -89,14 +74,30 @@ export function buildStreams(
 			stream: { kind: 'file', urls: { main: entry.url, ad: ad?.url }, extension: '.mp4' }
 		});
 	}
+	return [...files.values()];
+}
 
-	const qualities = [...streams, ...files.values()].sort(compareQuality);
-	return {
-		qualities,
-		audioTracks: availableTracks(qualities),
-		captionsUrl: captions(collection),
+export function buildStreams(
+	collection: RawMediaCollection,
+	masters: Partial<Record<AudioTrack, HlsMaster>>
+): ResolvedStreams {
+	const durationSeconds = collection.meta?.durationSeconds ?? null;
+	const { main, ad } = masters;
+
+	const adaptive = main
+		? main.variants.map((variant) =>
+				hlsQuality(variant, durationSeconds, {
+					main: playedFrom(variant, main, 'main'),
+					ad: describedTrack(variant, main, ad)
+				})
+			)
+		: [];
+
+	return resolvedStreams(
+		[...adaptive, ...fileQualities(mediaByTrack(collection))],
+		captions(collection),
 		durationSeconds
-	};
+	);
 }
 
 export async function resolveStreams(client: ArdClient, id: string): Promise<ResolvedStreams> {
@@ -107,20 +108,19 @@ export async function resolveStreams(client: ArdClient, id: string): Promise<Res
 	const collection = player?.mediaCollection?.embedded;
 	if (!collection?.streams?.length) {
 		if (player?.blockedByFsk) {
-			throw new AppError('Wegen Jugendschutz ist dieser Titel erst ab 22 Uhr abrufbar.');
+			throw new AppError('Wegen Jugendschutz ist dieser Titel erst ab 22 Uhr abrufbar.', 400);
 		}
-		throw new AppError('Zu diesem Titel gibt es kein abspielbares Video.', 404);
+		throw noStream();
 	}
 
 	const media = mediaByTrack(collection);
 	const masters: Partial<Record<AudioTrack, HlsMaster>> = {};
 	await Promise.all(
-		(['main', 'ad'] as const).map(async (track) => {
+		AUDIO_TRACKS.map(async (track) => {
 			const url = media[track].find(isPlaylist)?.url;
-			if (!url) return;
 			// Without the playlist, the direct files still work
-			const playlist = await client.getText(url).catch(() => null);
-			if (playlist) masters[track] = parseMasterPlaylist(playlist, url);
+			const master = url ? await loadMaster(client, url) : null;
+			if (master) masters[track] = master;
 		})
 	);
 	return buildStreams(collection, masters);

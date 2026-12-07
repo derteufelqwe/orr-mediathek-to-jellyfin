@@ -1,14 +1,16 @@
 /** The episodes of a show: season by season where the ARD knows seasons. */
+import { MAX_SERIES_EPISODES } from '../../../shared/limits.ts';
+import { groupSeasons } from '../../../shared/seasons.ts';
+import { splitItemKey } from '../../../shared/sources.ts';
 import type { MediaItem, SeriesDetail } from '../../../shared/types.ts';
 import { mapLimited } from '../../map-limited.ts';
-import { groupSeasons } from '../seasons.ts';
+import { uniqueById, withSeries } from '../items.ts';
 import type { ArdClient } from './client.ts';
-import { dropVariants, mapShow, mapTeaser, productionYear } from './mappers.ts';
+import { dropVariants, mapShow, mapTeaser, productionYear, synopsisText } from './mappers.ts';
 import type { RawGrouping, RawItemPage, RawTeaser, RawTeaserList } from './raw-types.ts';
 
 const PAGE_SIZE = 100;
-/** As many episodes as one download request may name */
-const MAX_PAGES = 20;
+const MAX_PAGES = MAX_SERIES_EPISODES / PAGE_SIZE;
 /** Descriptions take a request per episode, so very long series do without */
 const MAX_DESCRIBED = 100;
 
@@ -59,18 +61,18 @@ async function episodes(client: ArdClient, id: string): Promise<MediaItem[]> {
 
 	// Trailers and other extras are not episodes
 	const videos = dropVariants(items.filter((item) => item.type !== 'clip'));
-	return [...new Map(videos.map((item) => [item.id, item])).values()];
+	return uniqueById(videos);
 }
 
 /** The lists have no descriptions; the pages of the episodes do. */
 async function describe(client: ArdClient, items: MediaItem[]): Promise<MediaItem[]> {
 	if (items.length > MAX_DESCRIBED) return items;
 	return mapLimited(items, async (item) => {
-		const id = item.id.slice(item.id.indexOf(':') + 1);
+		const { nativeId: id } = splitItemKey(item.id);
 		const page = await client
 			.getJson<RawItemPage>(`/page-gateway/pages/ard/item/${id}?devicetype=pc&embedded=false`)
 			.catch(() => null);
-		const description = page?.widgets?.[0]?.synopsis?.replace(/\r\n/g, '\n').trim();
+		const description = synopsisText(page?.widgets?.[0]?.synopsis ?? '');
 		return description ? { ...item, description, year: productionYear(description) } : item;
 	});
 }
@@ -84,8 +86,6 @@ export async function buildSeries(
 	);
 	const series = mapShow(grouping, id);
 	const list = await describe(client, await episodes(client, id));
-	const own = list.map((item) =>
-		item.type === 'episode' ? { ...item, seriesId: series.id, seriesTitle: series.title } : item
-	);
+	const own = list.map((item) => (item.type === 'episode' ? withSeries(item, series) : item));
 	return { series, seasons: groupSeasons(own), single: grouping.coreAssetType === 'SINGLE' };
 }

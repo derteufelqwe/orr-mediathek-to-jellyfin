@@ -48,15 +48,11 @@ export async function search(
 		const data = (await load(number))?.data ?? [];
 		seen += data.length;
 		items.push(...data.flatMap((teaser) => mapTeaser(teaser) ?? []).filter(WANTED[terms.type]));
-		if (terms.type === 'all') {
-			number++;
-			break;
-		}
 	}
 
 	const count = first?.pagination?.totalCount ?? seen;
 	return {
-		// Series lead, like the other sources
+		// Series first
 		items: items.sort((a, b) => Number(b.type === 'series') - Number(a.type === 'series')),
 		total: terms.type === 'all' || !seen ? count : Math.round((count * items.length) / seen),
 		nextPage: number <= pages ? number : null

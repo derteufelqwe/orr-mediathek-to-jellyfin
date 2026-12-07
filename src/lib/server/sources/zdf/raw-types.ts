@@ -8,7 +8,7 @@ export const RESULTS = 'http://zdf.de/rels/search/results';
 export const PTMD_TEMPLATE = 'http://zdf.de/rels/streams/ptmd-template';
 export const MOVED_PERMANENTLY = 'http://zdf.de/rels/moved-permanently';
 
-export interface RawProgramme {
+interface RawProgramme {
 	episodeNumber?: number | string | null;
 	genre?: string | null;
 	fsk?: number | string | null;
@@ -16,7 +16,7 @@ export interface RawProgramme {
 	[SEASON]?: { seasonNumber?: number | string | null };
 }
 
-export interface RawVideo {
+interface RawVideo {
 	duration?: number;
 	attrs?: string[];
 	fsk?: string;
@@ -63,7 +63,7 @@ export interface RawModule {
 	filterRef?: { results?: RawResultList; resultsWithVideo?: RawResultList };
 }
 
-export interface RawTrack {
+interface RawTrack {
 	class?: string;
 	uri?: string;
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { api } from '#lib/client/api.ts';
 	import { toast } from '#lib/client/toast.svelte.ts';
-	import type { Job } from '#lib/shared/types.ts';
+	import type { Job, JobAction } from '#lib/shared/types.ts';
 	import Icon, { type IconName } from './Icon.svelte';
 
 	let { job }: { job: Job } = $props();
@@ -18,7 +18,7 @@
 			label,
 			run: () => api.removeJob(job.id)
 		});
-		const act = (action: 'pause' | 'resume' | 'retry', icon: IconName, label: string): Action => ({
+		const act = (action: JobAction, icon: IconName, label: string): Action => ({
 			icon,
 			label,
 			run: () => api.jobAction(job.id, action)

@@ -1,19 +1,24 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { itemSubtitle, jobQuality } from '#lib/client/labels.ts';
+	import { formatBytes, percent } from '#lib/shared/format.ts';
 	import { titleParams } from '#lib/shared/sources.ts';
-	import { itemSubtitle, qualityLabel } from '#lib/client/labels.ts';
-	import { formatBytes } from '#lib/shared/format.ts';
 	import type { Job } from '#lib/shared/types.ts';
+	import { isRunning } from '#lib/shared/units.ts';
 	import JobActions from './JobActions.svelte';
+	import Meter from './Meter.svelte';
 	import Thumbnail from './Thumbnail.svelte';
 
 	let { job }: { job: Job } = $props();
 
-	const percent = $derived(Math.floor(job.progress * 100));
+	/** Below this, a size projected from the progress is too rough */
+	const MIN_PROGRESS_FOR_ESTIMATE = 0.02;
 
 	/** Remaining minutes. Adaptive streams have no known size, so it is projected. */
 	const remaining = $derived.by(() => {
-		const total = job.totalBytes ?? (job.progress > 0.02 ? job.downloadedBytes / job.progress : 0);
+		const projected =
+			job.progress > MIN_PROGRESS_FOR_ESTIMATE ? job.downloadedBytes / job.progress : 0;
+		const total = job.totalBytes ?? projected;
 		if (!total || !job.bytesPerSecond) return null;
 		return Math.max(1, Math.round((total - job.downloadedBytes) / job.bytesPerSecond / 60));
 	});
@@ -24,27 +29,27 @@
 	<div class="text">
 		<a href={resolve('/titel/[source=source]/[id]', titleParams(job.item.id))}>
 			<span class="title">{job.item.title}</span>
-			<span class="sub">{itemSubtitle(job.item)}</span>
+			<span class="hint">{itemSubtitle(job.item)}</span>
 		</a>
 		<div class="path">{job.target}</div>
 		{#if job.error}<div class="warning">{job.error}</div>{/if}
 	</div>
 	<div class="state num">
 		{#if job.state === 'active'}
-			<b>{percent} %</b>
+			<b>{percent(job.progress)} %</b>
 			{remaining ? `noch ${remaining} Min.` : 'startet'}
 		{:else if job.state === 'paused'}
-			<b>{percent} %</b>
+			<b>{percent(job.progress)} %</b>
 			pausiert
 		{:else}
-			{qualityLabel(job.options.quality)}
+			{jobQuality(job)}
 			{#if job.totalBytes}<br />{formatBytes(job.totalBytes)}{/if}
 		{/if}
 	</div>
 	<JobActions {job} />
-	{#if job.state === 'active' || job.state === 'paused'}
+	{#if isRunning(job)}
 		<div class="progress" class:paused={job.state === 'paused'}>
-			<span style:width="{job.progress * 100}%"></span>
+			<Meter fraction={job.progress} />
 		</div>
 	{/if}
 </div>
@@ -69,10 +74,6 @@
 		margin-right: 8px;
 		font-weight: 600;
 	}
-	.sub {
-		font-size: 13px;
-		color: var(--muted);
-	}
 	.path {
 		font: 11.5px/1.5 var(--mono);
 		color: var(--muted);
@@ -92,17 +93,10 @@
 		right: 0;
 		bottom: 0;
 		left: 0;
-		height: 3px;
-		background: var(--line);
+		--meter-transition: width 0.5s linear;
 	}
-	.progress span {
-		display: block;
-		height: 100%;
-		background: var(--accent);
-		transition: width 0.5s linear;
-	}
-	.progress.paused span {
-		background: var(--muted);
+	.progress.paused {
+		--meter-color: var(--muted);
 	}
 	@media (max-width: 600px) {
 		.job {

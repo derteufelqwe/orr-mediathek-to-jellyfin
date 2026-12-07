@@ -4,11 +4,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ffmpegArguments, type RemuxOptions } from '../src/lib/server/download/ffmpeg.ts';
 import { createRunner } from '../src/lib/server/download/runner.ts';
-import {
-	downloadFiles,
-	loadPlaylists,
-	segmentDirectory
-} from '../src/lib/server/download/segments.ts';
+import { downloadFiles, loadPlaylists } from '../src/lib/server/download/segments.ts';
+import { segmentDirectory } from '../src/lib/server/download/work-files.ts';
 import { parseMasterPlaylist, parseSingleFilePlaylist, pickAudio } from '../src/lib/server/hls.ts';
 import { ArteClient } from '../src/lib/server/sources/arte/client.ts';
 import { ArteSource } from '../src/lib/server/sources/arte/index.ts';
@@ -251,7 +248,7 @@ describe('ARTE streams', () => {
 	it('never takes the mix for clear speech', async () => {
 		const playlist = await master();
 		const clear = playlist.audio.map((entry) => ({ ...entry, isClearSpeech: entry.isDefault }));
-		expect(pickAudio({ ...playlist, audio: clear }, false)?.name).toBe('Französisch');
+		expect(pickAudio({ ...playlist, audio: clear }, 'main')?.name).toBe('Französisch');
 	});
 
 	it('marks the language of a film without German audio', () => {

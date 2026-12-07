@@ -1,5 +1,5 @@
 import type { ItemDetail, SearchTerms } from '../../../shared/types.ts';
-import { AppError } from '../../errors.ts';
+import { noVideo } from '../../errors.ts';
 import type { ResolvedStreams, Source, SourcePage } from '../source.ts';
 import { ArteClient, PAGES } from './client.ts';
 import { mapTeaser, seriesOf } from './mappers.ts';
@@ -23,14 +23,16 @@ export class ArteSource implements Source {
 		return search(this.#client, terms, page ?? 1);
 	}
 
-	async detail(id: string): Promise<ItemDetail> {
-		if (isCollection(id)) return { kind: 'series', ...(await buildSeries(this.#client, id)) };
+	async detail(nativeId: string): Promise<ItemDetail> {
+		if (isCollection(nativeId)) {
+			return { kind: 'series', ...(await buildSeries(this.#client, nativeId)) };
+		}
 
-		const page = await this.#client.getJson<RawPage>(`${PAGES}/programs/${id}`);
+		const page = await this.#client.getJson<RawPage>(`${PAGES}/programs/${nativeId}`);
 		const entry = (zone: string) =>
 			page.zones
 				?.find((found) => found.code?.startsWith(zone))
-				?.content?.data?.find((teaser) => teaser.programId === id);
+				?.content?.data?.find((teaser) => teaser.programId === nativeId);
 		const own = entry('program_content');
 		const item =
 			own &&
@@ -39,14 +41,12 @@ export class ArteSource implements Source {
 				// Only the list of what plays next numbers the episode
 				episode: entry('program_playNext')?.episodeInfo?.episode
 			});
-		if (!item) throw new AppError('Zu diesem Eintrag gibt es kein Video.', 404);
+		if (!item) throw noVideo();
 		return { kind: 'video', item };
 	}
 
-	async streams(id: string): Promise<ResolvedStreams> {
-		if (isCollection(id)) {
-			throw new AppError('Zu diesem Eintrag gibt es kein Video.', 404);
-		}
-		return resolveStreams(this.#client, id);
+	async streams(nativeId: string): Promise<ResolvedStreams> {
+		if (isCollection(nativeId)) throw noVideo();
+		return resolveStreams(this.#client, nativeId);
 	}
 }

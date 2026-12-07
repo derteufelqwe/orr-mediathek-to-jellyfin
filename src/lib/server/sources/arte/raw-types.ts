@@ -1,6 +1,6 @@
 /** The parts of ARTE's answers that are read. Everything may be missing. */
 
-export interface RawEpisodeInfo {
+interface RawEpisodeInfo {
 	season?: number | null;
 	episode?: number | null;
 }

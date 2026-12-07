@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Catalog, mergeResults } from '../src/lib/server/catalog.ts';
 import { DownloadQueue } from '../src/lib/server/download/queue.ts';
-import { JsonStore } from '../src/lib/server/download/store.ts';
+import { JsonStore } from '../src/lib/server/json-store.ts';
 import { Library } from '../src/lib/server/library.ts';
 import type { Source, SourcePage } from '../src/lib/server/sources/source.ts';
 import { parseItemKey, type SourceId } from '../src/lib/shared/sources.ts';

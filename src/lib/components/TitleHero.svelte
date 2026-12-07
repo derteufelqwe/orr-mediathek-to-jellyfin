@@ -3,9 +3,10 @@
 	import { resolve } from '$app/paths';
 	import { titleParams } from '#lib/shared/sources.ts';
 	import type { Snippet } from 'svelte';
+	import { TYPE_LABELS } from '#lib/client/labels.ts';
 	import { formatDate, formatDuration } from '#lib/shared/format.ts';
 	import { episodeCode } from '#lib/shared/naming.ts';
-	import type { MediaItem, MediaType } from '#lib/shared/types.ts';
+	import type { MediaItem } from '#lib/shared/types.ts';
 	import Availability from './Availability.svelte';
 	import Flags from './Flags.svelte';
 	import SourceLogo from './SourceLogo.svelte';
@@ -19,13 +20,7 @@
 
 	let { item, facts, actions }: Props = $props();
 
-	const TYPES: Record<MediaType, string> = {
-		series: 'Serie',
-		film: 'Film',
-		episode: 'Folge',
-		clip: 'Clip'
-	};
-	const labels = $derived([TYPES[item.type], item.genre, item.channel].filter(Boolean));
+	const labels = $derived([TYPE_LABELS[item.type], item.genre, item.channel].filter(Boolean));
 
 	let failedUrl = $state<string | null>(null);
 	const poster = $derived(item.posterUrl === failedUrl ? null : item.posterUrl);
@@ -39,11 +34,11 @@
 	{/if}
 	<div class="content">
 		{#if item.seriesId}
-			<a class="series" href={resolve('/titel/[source=source]/[id]', titleParams(item.seriesId))}>
+			<a class="link" href={resolve('/titel/[source=source]/[id]', titleParams(item.seriesId))}>
 				Alle Folgen von {item.seriesTitle}
 			</a>
 		{/if}
-		<ul class="labels">
+		<ul class="plain-list labels">
 			<li class="source"><SourceLogo source={item.source} size={18} /></li>
 			{#each labels as label, index (index)}<li>{label}</li>{/each}
 		</ul>
@@ -88,7 +83,12 @@
 		/* One pixel more, so no line of the picture shows at the edges */
 		inset: -1px;
 		background:
-			linear-gradient(to right, var(--bg), rgb(16 17 20 / 0.86) 22%, transparent 58%),
+			linear-gradient(
+				to right,
+				var(--bg),
+				color-mix(in srgb, var(--bg) 86%, transparent) 22%,
+				transparent 58%
+			),
 			linear-gradient(to top, var(--bg), transparent 35%);
 	}
 	img {
@@ -116,17 +116,10 @@
 		padding: 32px;
 		text-shadow: none;
 	}
-	.series {
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
 	.labels {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
-		margin: 0;
-		padding: 0;
-		list-style: none;
 	}
 	.labels li {
 		padding: 1px 12px;

@@ -6,23 +6,23 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { AppError } from '../errors.ts';
-import type { TransferProgress } from './ranged.ts';
+import { transferFraction, type TransferProgress } from './transfer.ts';
 
-export interface RemuxOptions {
+/** The inputs are remote playlists, or segments or files downloaded into `cwd` */
+type Inputs = { source: 'network'; cwd?: never } | { source: 'local' | 'files'; cwd: string };
+
+export type RemuxOptions = Inputs & {
 	ffmpegPath: string;
 	/** Playlist addresses, or names of playlists or MP4 files relative to `cwd` */
 	video: string;
 	audio?: string;
-	/** What the inputs are: downloaded segments, downloaded files or remote playlists */
-	source: 'local' | 'files' | 'network';
 	/** Of the audio, as ISO 639-2; German if not given */
 	language?: string;
-	cwd?: string;
 	output: string;
 	durationSeconds: number | null;
 	signal: AbortSignal;
 	onProgress: (progress: TransferProgress) => void;
-}
+};
 
 const STALL_TIMEOUT_MS = 3 * 60 * 1000;
 
@@ -66,7 +66,11 @@ export function ffmpegArguments(
 	];
 }
 
-export function remuxHls(options: RemuxOptions): Promise<void> {
+/** What to tell about a run that failed */
+export const failureDetail = (errorOutput: string, code: number | null): string =>
+	errorOutput.trim().split('\n').at(-1) || `Code ${code}`;
+
+export function remux(options: RemuxOptions): Promise<void> {
 	options.signal.throwIfAborted();
 	const child = spawn(options.ffmpegPath, ffmpegArguments(options), {
 		cwd: options.cwd,
@@ -98,7 +102,7 @@ export function remuxHls(options: RemuxOptions): Promise<void> {
 		options.onProgress({
 			downloadedBytes: Number(values.get('total_size')) || 0,
 			totalBytes: null,
-			fraction: options.durationSeconds ? Math.min(0.99, seconds / options.durationSeconds) : 0,
+			fraction: options.durationSeconds ? transferFraction(seconds / options.durationSeconds) : 0,
 			resumable: false
 		});
 	});
@@ -115,7 +119,7 @@ export function remuxHls(options: RemuxOptions): Promise<void> {
 				reject(new AppError(`ffmpeg konnte nicht gestartet werden (${options.ffmpegPath}).`, 500));
 			} else if (stalled) reject(new AppError('ffmpeg hat keine Daten mehr empfangen.', 502));
 			else if (code !== 0) {
-				const detail = errorOutput.trim().split('\n').at(-1) ?? `Code ${code}`;
+				const detail = failureDetail(errorOutput, code);
 				reject(new AppError(`ffmpeg ist fehlgeschlagen: ${detail}`, 502));
 			} else resolve();
 		});

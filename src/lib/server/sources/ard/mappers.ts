@@ -1,6 +1,15 @@
 /** Turns the ARD API's entries into the app's `MediaItem`. */
 import { itemKey, SOURCES } from '../../../shared/sources.ts';
 import type { MediaItem, MediaType } from '../../../shared/types.ts';
+import {
+	baseItem,
+	featureFlags,
+	httpsOnly,
+	normalized,
+	parseFsk,
+	sameTitle,
+	UNTITLED
+} from '../items.ts';
 import type {
 	RawGrouping,
 	RawImage,
@@ -11,12 +20,14 @@ import type {
 } from './raw-types.ts';
 
 const SITE_ORIGIN = 'https://www.ardmediathek.de';
+const THUMBNAIL_WIDTH = 640;
+const POSTER_WIDTH = 1920;
 
 /** Separate entries with another sound or picture of the same video */
 const VARIANT = /\s*\((Audiodeskription|(?:mit )?Gebärdensprache)\)/i;
 const NUMBERS = /\s*\(S(\d+)\/E(\d+)\)/;
 
-const normalized = (text: string) => text.replace(/\s+/g, ' ').trim();
+export const synopsisText = (synopsis: string): string => synopsis.replace(/\r\n/g, '\n').trim();
 
 /**
  * The ARD has no fields for season and episode; they are part of the title, as in
@@ -34,11 +45,11 @@ export function parseTitle(
 	const prefixed = /^Folge (\d+) · Staffel \d+ \| (.+)$/.exec(title);
 	if (prefixed) {
 		const rest = prefixed[2] as string;
-		const isSeries = rest.toLowerCase() === normalized(seriesTitle ?? '').toLowerCase();
+		const isSeries = sameTitle(rest, normalized(seriesTitle ?? ''));
 		title = isSeries ? `Folge ${prefixed[1]}` : rest;
 	}
 	return {
-		title: variant ? `${title} (${variant})` : title || 'Ohne Titel',
+		title: variant ? `${title} (${variant})` : title || UNTITLED,
 		season: numbers ? Number(numbers[1]) : null,
 		episode: numbers ? Number(numbers[2]) : null
 	};
@@ -65,10 +76,8 @@ export function showId(show: RawShow | null | undefined): string | null {
 	return SOURCES.ard.idPattern.test(id) ? id : Buffer.from(id).toString('base64url');
 }
 
-function image(source: RawImage | undefined, width: number): string | null {
-	const url = source?.src?.replace('{width}', String(width));
-	return url?.startsWith('https://') ? url : null;
-}
+const image = (source: RawImage | undefined, width: number): string | null =>
+	httpsOnly(source?.src?.replace('{width}', String(width)));
 
 /** "Fernsehfilm Deutschland 2025 …" at the start of many descriptions */
 export function productionYear(synopsis: string): number | null {
@@ -101,18 +110,15 @@ function video(fields: VideoFields): MediaItem {
 	const series = type === 'film' ? null : showId(fields.show);
 	const seriesTitle = series ? normalized(fields.show?.title ?? '') || null : null;
 	const { title, season, episode } = parseTitle(fields.title, seriesTitle);
-	const description = (fields.synopsis ?? '').replace(/\r\n/g, '\n').trim();
-	const fsk = /\d+/.exec(fields.maturityContentRating ?? '')?.[0];
+	const description = synopsisText(fields.synopsis ?? '');
 
 	return {
-		id: itemKey('ard', fields.id),
-		source: 'ard',
+		...baseItem('ard', fields.id, type),
 		pageUrl: `${SITE_ORIGIN}/video/${fields.id}`,
-		type,
 		title,
 		description,
-		imageUrl: image(fields.image, 640),
-		posterUrl: image(fields.image, 1920),
+		imageUrl: image(fields.image, THUMBNAIL_WIDTH),
+		posterUrl: image(fields.image, POSTER_WIDTH),
 		channel: fields.publicationService?.name ?? null,
 		seriesId: series ? itemKey('ard', series) : null,
 		seriesTitle,
@@ -121,11 +127,9 @@ function video(fields: VideoFields): MediaItem {
 		durationSeconds: fields.durationSeconds ?? null,
 		airedAt: fields.broadcastedOn ?? null,
 		availableUntil: fields.availableTo ?? null,
-		genre: null,
-		fsk: fsk === undefined ? null : Number(fsk),
+		fsk: parseFsk(fields.maturityContentRating),
 		year: productionYear(description),
-		hasAudioDescription: fields.binaryFeatures?.includes('AD') ?? false,
-		hasSubtitles: fields.binaryFeatures?.includes('UT') ?? false
+		...featureFlags(fields.binaryFeatures)
 	};
 }
 
@@ -159,26 +163,13 @@ export function mapItemPage(page: RawItemPage, id: string): MediaItem | null {
 export function mapShow(show: RawGrouping, id: string): MediaItem {
 	const picture = show.images?.aspect16x9 ?? show.image;
 	return {
-		id: itemKey('ard', id),
-		source: 'ard',
+		...baseItem('ard', id, 'series'),
 		pageUrl: `${SITE_ORIGIN}/sendung/sendung/${id}`,
-		type: 'series',
-		title: normalized(show.title ?? '') || 'Ohne Titel',
+		title: normalized(show.title ?? '') || UNTITLED,
 		description: (show.synopsis ?? '').trim(),
-		imageUrl: image(picture, 640),
-		posterUrl: image(show.heroImage ?? picture, 1920),
+		imageUrl: image(picture, THUMBNAIL_WIDTH),
+		posterUrl: image(show.heroImage ?? picture, POSTER_WIDTH),
 		channel: show.publicationService?.name ?? null,
-		seriesId: null,
-		seriesTitle: null,
-		season: null,
-		episode: null,
-		durationSeconds: null,
-		airedAt: null,
-		availableUntil: null,
-		genre: null,
-		fsk: null,
-		year: null,
-		hasAudioDescription: show.binaryFeatures?.includes('AD') ?? false,
-		hasSubtitles: show.binaryFeatures?.includes('UT') ?? false
+		...featureFlags(show.binaryFeatures)
 	};
 }

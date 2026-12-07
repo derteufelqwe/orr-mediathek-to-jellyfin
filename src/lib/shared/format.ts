@@ -13,6 +13,11 @@ export function formatBytes(bytes: number): string {
 	return `${Math.round(bytes / 1e6)} MB`;
 }
 
+export const approxBytes = (bytes: number): string => `ca. ${formatBytes(bytes)}`;
+
+/** Whole percent of a fraction, never more than is done */
+export const percent = (fraction: number): number => Math.floor(fraction * 100);
+
 export const formatSpeed = (bytesPerSecond: number): string =>
 	`${number.format(bytesPerSecond / 1e6)} MB/s`;
 
@@ -27,10 +32,10 @@ export function formatDuration(seconds: number | null): string {
 	return seconds < 60 ? `${Math.round(seconds)} Sek.` : `${Math.round(seconds / 60)} Min.`;
 }
 
-export function daysLeft(iso: string | null, now = Date.now()): number | null {
+export function daysLeft(iso: string | null): number | null {
 	if (!iso) return null;
 	const until = new Date(iso).getTime();
-	return Number.isNaN(until) ? null : Math.max(0, Math.ceil((until - now) / DAY_MS));
+	return Number.isNaN(until) ? null : Math.max(0, Math.ceil((until - Date.now()) / DAY_MS));
 }
 
 export const count = (n: number, one: string, many: string): string =>

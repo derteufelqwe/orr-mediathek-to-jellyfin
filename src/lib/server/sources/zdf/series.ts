@@ -3,9 +3,11 @@
  * come from the API behind the website. If that fails, missing seasons are read from the
  * season pages the way the reference tool does it.
  */
+import { groupSeasons } from '../../../shared/seasons.ts';
 import type { MediaItem, SeriesDetail } from '../../../shared/types.ts';
+import { AppError } from '../../errors.ts';
 import { mapLimited } from '../../map-limited.ts';
-import { groupSeasons } from '../seasons.ts';
+import { onSite, uniqueById, withSeries } from '../items.ts';
 import { SITE_ORIGIN, type ZdfClient } from './client.ts';
 import { loadSeasons, mapGraphqlEpisode, type GqlSeason } from './graphql.ts';
 import { episodeInfo, isMovieBrandId, mapItem } from './mappers.ts';
@@ -36,41 +38,47 @@ function belongsTo(episode: RawDocument, seriesIds: string[]): boolean {
 	return seriesIds.some((id) => brandId === id || url.includes(`/${id}/`));
 }
 
-export function listedEpisodes(document: RawDocument, seriesIds: string[]): RawDocument[] {
-	const byId = new Map<string, RawDocument>();
-	for (const target of (document.module ?? []).flatMap(teaserTargets)) {
-		if (target.contentType === 'episode' && target.id && belongsTo(target, seriesIds)) {
-			byId.set(target.id, target);
-		}
-	}
-	return [...byId.values()];
+function listedEpisodes(document: RawDocument, seriesIds: string[]): RawDocument[] {
+	const targets = (document.module ?? []).flatMap(teaserTargets);
+	return uniqueById(
+		targets.filter(
+			(target) => target.contentType === 'episode' && target.id && belongsTo(target, seriesIds)
+		)
+	);
+}
+
+/** Null where the page has no seasons or they cannot be read. */
+async function loadNumberedSeasons(
+	client: ZdfClient,
+	canonical: string
+): Promise<GqlSeason[] | null> {
+	// A film's page has no seasons, only its video
+	if (isMovieBrandId(canonical)) return null;
+	return loadSeasons(client, canonical).catch((error: unknown) => {
+		console.warn(`ZDF seasons of ${canonical} could not be read:`, error);
+		return null;
+	});
 }
 
 export async function buildSeries(
 	client: ZdfClient,
 	requestedId: string,
 	document: RawDocument
-): Promise<SeriesDetail | null> {
+): Promise<SeriesDetail> {
 	const mapped = mapItem({ ...document, contentType: 'brand' });
-	if (!mapped) return null;
+	if (!mapped) throw new AppError('Diese Seite lässt sich nicht lesen.', 502);
 
 	// The listed episodes are still useful if the page cannot be read
-	const pageUrl = document[SHARING_URL];
-	const onSite = pageUrl?.startsWith(`${SITE_ORIGIN}/`);
-	const page = pageUrl && onSite ? await client.getText(pageUrl).catch(() => '') : '';
+	const pageUrl = onSite(document[SHARING_URL], SITE_ORIGIN);
+	const page = pageUrl ? await client.getText(pageUrl).catch(() => '') : '';
 	// Series documents have no text of their own, but their page does
 	const series = { ...mapped, description: mapped.description || pageDescription(page) };
 
 	// The site's own ids, which is what its documents refer to
-	const ids = [...new Set([document.id ?? requestedId, requestedId])];
+	const canonical = document.id ?? requestedId;
+	const ids = [...new Set([canonical, requestedId])];
 	const listed = listedEpisodes(document, ids);
-	// A film's page has no seasons, only its video
-	const seasons = isMovieBrandId(ids[0] as string)
-		? null
-		: await loadSeasons(client, ids[0] as string).catch((error: unknown) => {
-				console.warn(`ZDF seasons of ${ids[0]} could not be read:`, error);
-				return null;
-			});
+	const seasons = await loadNumberedSeasons(client, canonical);
 	const scraped =
 		!seasons && pageUrl?.startsWith(`${SITE_ORIGIN}/serien/`)
 			? await scrapeMissing(client, pageUrl, page, listed, ids)
@@ -78,8 +86,7 @@ export async function buildSeries(
 
 	const documents = [...listed, ...scraped].flatMap((raw) => {
 		const item = mapItem(raw);
-		if (!item) return [];
-		return [{ ...item, type: 'episode' as const, seriesId: series.id, seriesTitle: series.title }];
+		return item ? [withSeries({ ...item, type: 'episode' }, series)] : [];
 	});
 	const episodes = seasons ? merge(documents, seasons, series) : documents;
 

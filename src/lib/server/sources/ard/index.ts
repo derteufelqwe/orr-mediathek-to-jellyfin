@@ -1,5 +1,7 @@
+import { allEpisodes } from '../../../shared/seasons.ts';
 import type { ItemDetail, SearchTerms } from '../../../shared/types.ts';
-import { AppError } from '../../errors.ts';
+import { AppError, noVideo } from '../../errors.ts';
+import { asFilm } from '../items.ts';
 import type { ResolvedStreams, Source, SourcePage } from '../source.ts';
 import { ArdClient } from './client.ts';
 import { mapItemPage } from './mappers.ts';
@@ -7,8 +9,6 @@ import type { RawItemPage } from './raw-types.ts';
 import { search } from './search.ts';
 import { buildSeries } from './series.ts';
 import { resolveStreams } from './streams.ts';
-
-const noVideo = () => new AppError('Zu diesem Eintrag gibt es kein Video.', 404);
 
 export class ArdSource implements Source {
 	readonly id = 'ard';
@@ -23,37 +23,32 @@ export class ArdSource implements Source {
 	}
 
 	/** An id can be a video's or a show's; each has its own endpoint. */
-	async detail(id: string): Promise<ItemDetail> {
+	async detail(nativeId: string): Promise<ItemDetail> {
 		let page: RawItemPage;
 		try {
 			page = await this.#client.getJson<RawItemPage>(
-				`/page-gateway/pages/ard/item/${id}?devicetype=pc&embedded=true`
+				`/page-gateway/pages/ard/item/${nativeId}?devicetype=pc&embedded=true`
 			);
 		} catch (error) {
-			if (error instanceof AppError && error.status === 404) return this.#show(id);
+			if (error instanceof AppError && error.status === 404) return this.#show(nativeId);
 			throw error;
 		}
-		const item = mapItemPage(page, id);
+		const item = mapItemPage(page, nativeId);
 		if (!item) throw noVideo();
 		return { kind: 'video', item };
 	}
 
-	streams(id: string): Promise<ResolvedStreams> {
-		return resolveStreams(this.#client, id);
+	streams(nativeId: string): Promise<ResolvedStreams> {
+		return resolveStreams(this.#client, nativeId);
 	}
 
-	async #show(id: string): Promise<ItemDetail> {
-		const { single, ...detail } = await buildSeries(this.#client, id);
-		const videos = detail.seasons.flatMap((season) => season.episodes);
+	async #show(nativeId: string): Promise<ItemDetail> {
+		const { single, ...detail } = await buildSeries(this.#client, nativeId);
+		const videos = allEpisodes(detail.seasons);
 		const first = videos[0];
 		if (!first) throw noVideo();
 		// A film's page stands for its single video
-		if (single && videos.length === 1) {
-			return {
-				kind: 'video',
-				item: { ...first, type: 'film', seriesId: null, seriesTitle: null }
-			};
-		}
+		if (single && videos.length === 1) return { kind: 'video', item: asFilm(first) };
 		return { kind: 'series', ...detail };
 	}
 }
