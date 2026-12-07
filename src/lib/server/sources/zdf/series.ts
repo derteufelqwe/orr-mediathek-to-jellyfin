@@ -1,13 +1,14 @@
 /**
- * Episode discovery. The brand document lists most of a series' episodes in one request.
- * It can leave out whole seasons, so those are read from the season pages the way the
- * reference tool does it.
+ * Episode discovery. The brand document lists only some of a show's videos, so the seasons
+ * come from the API behind the website. If that fails, missing seasons are read from the
+ * season pages the way the reference tool does it.
  */
-import type { SeriesDetail } from '../../../shared/types.ts';
+import type { MediaItem, SeriesDetail } from '../../../shared/types.ts';
 import { mapLimited } from '../../map-limited.ts';
 import { groupSeasons } from '../seasons.ts';
 import { SITE_ORIGIN, type ZdfClient } from './client.ts';
-import { episodeInfo, mapItem } from './mappers.ts';
+import { loadSeasons, mapGraphqlEpisode, type GqlSeason } from './graphql.ts';
+import { episodeInfo, isMovieBrandId, mapItem } from './mappers.ts';
 import {
 	BRAND,
 	RESULTS,
@@ -63,18 +64,51 @@ export async function buildSeries(
 	// The site's own ids, which is what its documents refer to
 	const ids = [...new Set([document.id ?? requestedId, requestedId])];
 	const listed = listedEpisodes(document, ids);
-	const scraped = pageUrl?.startsWith(`${SITE_ORIGIN}/serien/`)
-		? await scrapeMissing(client, pageUrl, page, listed, ids)
-		: [];
-	const documents = [...listed, ...scraped];
+	// A film's page has no seasons, only its video
+	const seasons = isMovieBrandId(ids[0] as string)
+		? null
+		: await loadSeasons(client, ids[0] as string).catch((error: unknown) => {
+				console.warn(`ZDF seasons of ${ids[0]} could not be read:`, error);
+				return null;
+			});
+	const scraped =
+		!seasons && pageUrl?.startsWith(`${SITE_ORIGIN}/serien/`)
+			? await scrapeMissing(client, pageUrl, page, listed, ids)
+			: [];
 
-	const episodes = documents.flatMap((raw) => {
+	const documents = [...listed, ...scraped].flatMap((raw) => {
 		const item = mapItem(raw);
 		if (!item) return [];
 		return [{ ...item, type: 'episode' as const, seriesId: series.id, seriesTitle: series.title }];
 	});
+	const episodes = seasons ? merge(documents, seasons, series) : documents;
 
 	return { series, seasons: groupSeasons(episodes) };
+}
+
+/**
+ * The numbered episodes, then the listed videos that are not among them. Where both know a
+ * title, the document says more about it and the season list has the numbers.
+ */
+function merge(listed: MediaItem[], seasons: GqlSeason[], series: MediaItem): MediaItem[] {
+	const byId = new Map(listed.map((item) => [item.id, item]));
+	const byPage = new Map(listed.flatMap((item) => (item.pageUrl ? [[item.pageUrl, item]] : [])));
+	const episodes = new Map<string, MediaItem>();
+	const matched = new Set<MediaItem>();
+
+	for (const season of seasons) {
+		for (const node of season.episodes) {
+			const numbered = mapGraphqlEpisode(node, season.number, series);
+			if (!numbered) continue;
+			const known = byId.get(numbered.id) ?? byPage.get(numbered.pageUrl ?? '');
+			if (known) matched.add(known);
+			const item = known
+				? { ...known, season: numbered.season, episode: numbered.episode }
+				: numbered;
+			episodes.set(item.id, item);
+		}
+	}
+	return [...episodes.values(), ...listed.filter((item) => !matched.has(item))];
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };

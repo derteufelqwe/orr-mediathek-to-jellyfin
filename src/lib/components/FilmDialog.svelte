@@ -114,7 +114,9 @@
 		<label class="field">
 			Tonspur
 			<select bind:value={audio} disabled={!streams}>
-				<option value="main">Deutsch</option>
+				<option value="main">
+					{streams?.originalAudio ? 'Originalton (nicht Deutsch)' : 'Deutsch'}
+				</option>
 				{#if hasDescription}<option value="ad">Deutsch mit Audiodeskription</option>{/if}
 			</select>
 		</label>

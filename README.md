@@ -1,10 +1,10 @@
 # Mediathek-Loader
 
-Search the [ZDF Mediathek](https://www.zdf.de/) and the
-[ARD Mediathek](https://www.ardmediathek.de/) and download films, episodes and whole series
-into your Jellyfin library. The app does not play anything. The interface is in German.
+Search the [ZDF Mediathek](https://www.zdf.de/), the
+[ARD Mediathek](https://www.ardmediathek.de/) and [ARTE](https://www.arte.tv/de/) and download
+films, episodes and whole series into your Jellyfin library. The app does not play anything. The interface is in German.
 
-- Search both Mediatheken at once or one of them, browse the seasons of a series
+- Search all three at once or only some, browse the seasons of a series
 - Films and single episodes: quality, audio track (also audio description), subtitles, file
   name, folder and metadata
 - Whole series, seasons or hand-picked episodes with a naming pattern, as one batch
@@ -74,28 +74,35 @@ In Jellyfin, add the movies folder as a movie library and the shows folder as a 
 
 ## Good to know
 
-- **Qualities.** Resolutions such as `1080p50` come from the adaptive stream. Its segments
-  are downloaded in parallel and then merged into an MP4 by ffmpeg without re-encoding. While
+- **Qualities.** Resolutions such as `1080p50` come from the adaptive stream. It is downloaded
+  with several connections and then merged into an MP4 by ffmpeg without re-encoding. While
   this runs, a hidden `.….segments` folder lies next to the target, so allow for about twice
   the video's size. The other choices are direct files: ZDF's are lower in resolution (the
-  `hd` one is a WebM), ARD's `MP4` files go up to 1080p. Both kinds can be paused and continue
-  where they stopped, except the adaptive streams of ARTE titles in the ARD Mediathek: ffmpeg
-  loads those itself, so they start over.
+  `hd` one is a WebM), ARD's `MP4` files go up to 1080p, ARTE has none. Downloads can be
+  paused and continue where they stopped. If a title lacks the resolution chosen for a series,
+  the closest one is taken.
 - **"In Jellyfin"** means: downloaded by this app, and the file is still there. Files you added
   by other means are not recognised.
 - **Existing files** are not overwritten, unless the series dialog says so for an episode.
-- **Episode numbers.** Many shows have none. Those episodes are listed under "Weitere
-  Folgen" and named by air date. ARD only has numbers where a title says them.
-- **One source per title.** Each Mediathek also lists some of the other's titles. Those are
-  left out, so ARD titles come from the ARD source and ZDF titles from the ZDF source.
-- **Differences.** The ARD search has no type for clips; it is then skipped and the search
-  page says so. ARD titles have no genre. Some are only available in Germany.
-- **Availability.** Both remove titles after a while. Check that your use complies with their
+- **Episode numbers.** Videos without one are listed under "Weitere Folgen" and named by air
+  date. ARD only has numbers where a title says them. ZDF numbers many shows by year
+  (season 2026). Its season list comes from an undocumented API; if that fails, series pages
+  show fewer episodes and the log says why.
+- **One source per title.** Each Mediathek also lists some of the others' titles. Those are
+  left out, so a title comes from the source that publishes it.
+- **Differences.** The ARD search has no type for clips, and ARTE's cannot sort by date or
+  filter for audio description or subtitles. A source that cannot answer is skipped, and the
+  search page says so. ARD titles have no genre. Some titles are only available in certain
+  countries, some only late at night (youth protection).
+- **ARTE.** Some films have no German audio. They are saved with their original sound, so
+  keep subtitles switched on. The series dialog does not offer audio description for ARTE,
+  because its lists do not say which episodes have one; single episodes do.
+- **Availability.** All of them remove titles after a while. Check that your use complies with their
   terms and German copyright law. The logos are their trademarks and only mark where a title
   comes from.
 - **If search or downloads stop working**, a site has probably changed. `pnpm smoke` checks
   search, series and stream resolution against the live APIs and shows where it fails
-  (`pnpm smoke --source ard "Tatort"`).
+  (`pnpm smoke --source arte "Karambolage"`).
 
 ## Development
 
@@ -103,7 +110,7 @@ In Jellyfin, add the movies folder as a movie library and the shows folder as a 
 pnpm check    # types
 pnpm lint     # Prettier and ESLint
 pnpm test     # unit and integration tests, no network
-pnpm smoke    # live check against both sites
+pnpm smoke    # live check against all three sites
 ```
 
 ```

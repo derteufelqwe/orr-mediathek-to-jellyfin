@@ -6,11 +6,11 @@ import { selectQuality } from '../../shared/quality.ts';
 import type { Job } from '../../shared/types.ts';
 import { AppError, errorMessage } from '../errors.ts';
 import { resolveInside } from '../paths.ts';
-import { hasTrack, type ResolvedStreams } from '../sources/source.ts';
+import { hasTrack, type AdaptiveTrack, type ResolvedStreams } from '../sources/source.ts';
 import { remuxHls } from './ffmpeg.ts';
 import { episodeNfo, movieNfo, tvShowNfo } from './nfo.ts';
 import { downloadRanged, partStatePath, type TransferProgress } from './ranged.ts';
-import { downloadSegments, loadPlaylists, segmentDirectory } from './segments.ts';
+import { downloadFiles, downloadSegments, loadPlaylists, segmentDirectory } from './segments.ts';
 import { vttToSrt } from './subtitles.ts';
 
 export interface RunResult {
@@ -50,11 +50,11 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 	const remux = dependencies.remux ?? remuxHls;
 
 	/**
-	 * Downloads the segments in parallel and lets ffmpeg merge them. Streams that cannot
-	 * be split like this are downloaded by ffmpeg itself.
+	 * Downloads the stream in parallel and lets ffmpeg merge it. Streams that cannot be
+	 * split like this are downloaded by ffmpeg itself.
 	 */
 	async function downloadAdaptive(options: {
-		urls: { video: string; audio?: string };
+		urls: AdaptiveTrack;
 		file: string;
 		key: string;
 		durationSeconds: number | null;
@@ -62,7 +62,13 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 		onProgress: (progress: TransferProgress) => void;
 	}): Promise<void> {
 		const { urls, file, key, durationSeconds, signal, onProgress } = options;
-		const merge = { ffmpegPath, output: partPathOf(file), durationSeconds, signal };
+		const merge = {
+			ffmpegPath,
+			output: partPathOf(file),
+			language: urls.language,
+			durationSeconds,
+			signal
+		};
 
 		const playlists = await loadPlaylists(urls, signal, fetchImpl);
 		if (!playlists) {
@@ -71,24 +77,22 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 		}
 
 		const directory = segmentDirectory(file);
-		const segments = await downloadSegments(playlists, directory, {
-			key,
-			connections,
-			signal,
-			onProgress,
-			fetchImpl
-		});
+		const transfer = { key, connections, signal, onProgress, fetchImpl };
+		const downloaded =
+			playlists.kind === 'files'
+				? await downloadFiles(playlists, directory, transfer)
+				: await downloadSegments(playlists, directory, transfer);
 		const merging: TransferProgress = {
-			downloadedBytes: segments.bytes,
-			totalBytes: segments.bytes,
+			downloadedBytes: downloaded.bytes,
+			totalBytes: downloaded.bytes,
 			fraction: 0.99,
 			resumable: true
 		};
 		await remux({
 			...merge,
-			video: segments.video,
-			audio: segments.audio,
-			source: 'local',
+			video: downloaded.video,
+			audio: downloaded.audio,
+			source: playlists.kind === 'files' ? 'files' : 'local',
 			cwd: directory,
 			onProgress: () => onProgress(merging)
 		});
@@ -192,9 +196,11 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 			const part = partPathOf(file);
 
 			const missing = () => new AppError('Diese Tonspur gibt es in dieser Qualität nicht.');
+			let notGerman = false;
 			if (stream.kind === 'hls') {
 				const urls = stream.tracks[job.options.audio];
 				if (!urls) throw missing();
+				notGerman = Boolean(urls.language);
 				await downloadAdaptive({
 					urls,
 					file,
@@ -215,7 +221,12 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 				console.error('Cannot remove downloaded segments:', error)
 			);
 
-			const warning = await writeSidecars(job, file, streams.captionsUrl);
+			const sidecars = await writeSidecars(job, file, streams.captionsUrl);
+			const original =
+				notGerman && !job.options.subtitles
+					? 'Nur Originalton, ohne deutsche Untertitel gespeichert.'
+					: null;
+			const warning = [original, sidecars].filter(Boolean).join(' ') || null;
 			return { target, resolvedQuality: quality.id, warning };
 		},
 

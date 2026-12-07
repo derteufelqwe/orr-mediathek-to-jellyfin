@@ -118,10 +118,11 @@ describe('quality selection', () => {
 		expect(selectQuality(options, 'best').id).toBe('1080p50');
 	});
 
-	it('matches an exact id, then the resolution, then falls back to the best', () => {
+	it('matches an exact id, then the resolution, then the closest one', () => {
 		expect(selectQuality(options, 'veryhigh').id).toBe('veryhigh');
 		expect(selectQuality(options, '720p').id).toBe('720p50');
-		expect(selectQuality(options, '360p').id).toBe('1080p50');
+		expect(selectQuality(options, '360p').id).toBe('720p50');
+		expect(selectQuality(options, '2160p').id).toBe('1080p50');
 	});
 
 	it('fails without any option', () => {

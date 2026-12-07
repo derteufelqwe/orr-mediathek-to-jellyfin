@@ -4,7 +4,7 @@
  */
 import type { SearchSort, SearchTerms, SearchType } from './types.ts';
 
-export const SOURCE_IDS = ['zdf', 'ard'] as const;
+export const SOURCE_IDS = ['zdf', 'ard', 'arte'] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 export interface SourceInfo {
@@ -37,6 +37,15 @@ export const SOURCES: Record<SourceId, SourceInfo> = {
 		sorts: ['relevance', 'date'],
 		audioDescriptionFilter: true,
 		subtitleFilter: true
+	},
+	arte: {
+		name: 'ARTE Mediathek',
+		shortName: 'ARTE',
+		idPattern: /^(?:\d{6}-\d{3}-[A-Z]|RC-\d{6,8})$/,
+		types: ['all', 'series', 'video', 'clip'],
+		sorts: ['relevance'],
+		audioDescriptionFilter: false,
+		subtitleFilter: false
 	}
 };
 

@@ -1,7 +1,8 @@
 /**
- * Downloads the segments of an adaptive stream with several connections. Every finished
- * segment is a file of its own, so a paused or interrupted download only fetches the
- * missing ones. The local playlists written next to them are what ffmpeg merges.
+ * Downloads an adaptive stream with several connections into a work directory, from which
+ * ffmpeg merges it. A paused or interrupted download only fetches what is missing.
+ * Either every segment becomes a file of its own, listed in a local playlist, or the
+ * segments are pieces of one file, which is then downloaded as a whole.
  */
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -9,17 +10,30 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AppError, errorMessage } from '../errors.ts';
-import { parseMediaPlaylist, type HlsMedia } from '../hls.ts';
+import {
+	parseMediaPlaylist,
+	parseSingleFilePlaylist,
+	type HlsMedia,
+	type SingleFile
+} from '../hls.ts';
 import {
 	DEFAULT_MAX_ATTEMPTS,
+	downloadRanged,
 	stallGuard,
 	type RangedOptions,
 	type TransferProgress
 } from './ranged.ts';
 
-export interface Playlists {
+export interface SegmentPlaylists {
+	kind: 'segments';
 	video: HlsMedia;
 	audio?: HlsMedia;
+}
+
+export interface FilePlaylists {
+	kind: 'files';
+	video: SingleFile;
+	audio?: SingleFile;
 }
 
 export interface SegmentOptions extends RangedOptions {
@@ -28,13 +42,14 @@ export interface SegmentOptions extends RangedOptions {
 }
 
 export interface SegmentResult {
-	/** File names of the local playlists inside the work directory */
+	/** File names of the local playlists or files inside the work directory */
 	video: string;
 	audio?: string;
 	bytes: number;
 }
 
-type Track = keyof Playlists;
+type Track = 'video' | 'audio';
+const TRACKS: readonly Track[] = ['video', 'audio'];
 
 interface Segment {
 	url: string;
@@ -49,32 +64,88 @@ export const segmentDirectory = (target: string): string =>
 const segmentName = (track: Track, index: number) =>
 	`${track}-${String(index).padStart(5, '0')}.ts`;
 
-/** Returns null if a playlist cannot be downloaded segment by segment. */
+/** Returns null if the playlists can only be downloaded by ffmpeg. */
 export async function loadPlaylists(
 	urls: { video: string; audio?: string },
 	signal: AbortSignal,
 	fetchImpl: typeof fetch = fetch
-): Promise<Playlists | null> {
+): Promise<SegmentPlaylists | FilePlaylists | null> {
 	const load = async (url: string) => {
 		const response = await fetchImpl(url, {
 			signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)])
 		});
 		if (!response.ok)
 			throw new AppError(`Der Server antwortet mit Fehler ${response.status}.`, 502);
-		return parseMediaPlaylist(await response.text(), response.url || url);
+		return { text: await response.text(), url: response.url || url };
 	};
 	const video = await load(urls.video);
 	const audio = urls.audio ? await load(urls.audio) : undefined;
-	if (!video || audio === null) return null;
-	return { video, audio };
+
+	const read = <T>(parse: (text: string, url: string) => T | null) => {
+		const picture = parse(video.text, video.url);
+		const sound = audio ? parse(audio.text, audio.url) : undefined;
+		return picture && sound !== null ? { video: picture, audio: sound } : null;
+	};
+	const segments = read(parseMediaPlaylist);
+	if (segments) return { kind: 'segments', ...segments };
+	const files = read(parseSingleFilePlaylist);
+	return files ? { kind: 'files', ...files } : null;
 }
 
-export async function downloadSegments(
-	playlists: Playlists,
+export async function downloadFiles(
+	playlists: FilePlaylists,
 	directory: string,
 	options: SegmentOptions
 ): Promise<SegmentResult> {
-	const tracks = (['video', 'audio'] as const).filter((track) => playlists[track]);
+	const tracks = TRACKS.filter((track) => playlists[track]);
+	await prepare(directory, {
+		key: options.key,
+		files: tracks.map((track) => playlists[track]!.bytes)
+	});
+
+	const totalBytes = tracks.reduce((sum, track) => sum + playlists[track]!.bytes, 0);
+	const done: Record<Track, number> = { video: 0, audio: 0 };
+	const report = () => {
+		const downloadedBytes = done.video + done.audio;
+		options.onProgress({
+			downloadedBytes,
+			totalBytes,
+			// The rest is the merge
+			fraction: Math.min(0.99, downloadedBytes / totalBytes),
+			resumable: true
+		});
+	};
+	for (const track of tracks) {
+		const file = path.join(directory, `${track}.mp4`);
+		done[track] = (await stat(file).catch(() => null))?.size ?? 0;
+	}
+
+	for (const track of tracks) {
+		if (done[track]) continue;
+		const file = path.join(directory, `${track}.mp4`);
+		await downloadRanged(playlists[track]!.url, `${file}.part`, {
+			...options,
+			onProgress: (progress) => {
+				done[track] = progress.downloadedBytes;
+				report();
+			}
+		});
+		await rename(`${file}.part`, file);
+	}
+	report();
+	return {
+		video: 'video.mp4',
+		audio: playlists.audio ? 'audio.mp4' : undefined,
+		bytes: done.video + done.audio
+	};
+}
+
+export async function downloadSegments(
+	playlists: SegmentPlaylists,
+	directory: string,
+	options: SegmentOptions
+): Promise<SegmentResult> {
+	const tracks = TRACKS.filter((track) => playlists[track]);
 	await prepare(directory, {
 		key: options.key,
 		segments: tracks.map((track) => playlists[track]!.segments.length)
@@ -167,7 +238,10 @@ export async function downloadSegments(
 }
 
 /** Keeps the segments of an earlier attempt if they belong to this stream. */
-async function prepare(directory: string, manifest: { key: string; segments: number[] }) {
+async function prepare(
+	directory: string,
+	manifest: { key: string; segments?: number[]; files?: number[] }
+) {
 	const file = path.join(directory, 'manifest.json');
 	const expected = JSON.stringify(manifest);
 	if ((await readFile(file, 'utf8').catch(() => null)) === expected) return;

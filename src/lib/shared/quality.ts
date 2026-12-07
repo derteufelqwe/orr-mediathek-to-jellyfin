@@ -26,8 +26,8 @@ export function compareQuality(a: QualityOption, b: QualityOption): number {
 }
 
 /**
- * Picks the option for a wish: the exact id, otherwise the same resolution,
- * otherwise the best one available.
+ * Picks the option for a wish: the exact id, otherwise the same resolution, otherwise the
+ * closest one. A wish without a resolution ("best") gets the best option.
  */
 export function selectQuality<T extends QualityOption>(options: readonly T[], wanted: string): T {
 	const sorted = [...options].sort(compareQuality);
@@ -36,5 +36,9 @@ export function selectQuality<T extends QualityOption>(options: readonly T[], wa
 	const exact = sorted.find((option) => option.id === wanted);
 	if (exact) return exact;
 	const height = parseResolution(wanted)?.height;
-	return sorted.find((option) => height !== undefined && option.height === height) ?? best;
+	if (height === undefined) return best;
+	// The sort is stable, so among equally close ones the better kind stays in front
+	const distance = (option: T) =>
+		option.height === null ? Infinity : Math.abs(option.height - height);
+	return sorted.sort((a, b) => distance(a) - distance(b))[0] ?? best;
 }

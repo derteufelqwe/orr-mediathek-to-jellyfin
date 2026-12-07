@@ -33,14 +33,14 @@ export function searchPath(query: SearchTerms, page: number): string {
 	return `/search/documents?${params}`;
 }
 
-/** ARD titles are also listed here, but they come from the ARD source. */
-const isArdMirror = (id: string | undefined) =>
-	/^(page-video|collection-index-page)-ard-/.test(id ?? '');
+/** ARD and ARTE titles are also listed here, but they come from their own sources. */
+const isMirror = (id: string | undefined) =>
+	/^(page-video|collection-index-page)-(ard|ardkinder|artede)-/.test(id ?? '');
 
 function usableItems(response: RawResultList, query: SearchTerms): MediaItem[] {
 	return (response[RESULTS] ?? []).flatMap((hit) => {
 		const target = hit[TARGET];
-		const item = target && !isArdMirror(target.id) ? mapItem(target) : null;
+		const item = target && !isMirror(target.id) ? mapItem(target) : null;
 		if (!item) return [];
 		// A film has a landing page and a video; only the video is useful
 		if (item.type === 'series' && isMovieBrandId(item.id)) return [];

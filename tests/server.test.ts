@@ -74,7 +74,7 @@ describe('request validation', () => {
 			q: 'bond',
 			type: 'all',
 			audioDescription: true,
-			sources: ['zdf', 'ard'],
+			sources: ['zdf', 'ard', 'arte'],
 			cursor: null
 		});
 		expect(searchQuery(new URLSearchParams('src=ard&cursor=ard:2,zdf:3'))).toMatchObject({
@@ -83,7 +83,7 @@ describe('request validation', () => {
 		});
 		for (const bad of [
 			'src=',
-			'src=arte',
+			'src=orf',
 			'cursor=zdf',
 			'cursor=zdf:-1',
 			'cursor=zdf:501',

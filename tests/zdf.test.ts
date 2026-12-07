@@ -2,6 +2,8 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { ZdfClient, type Fetch } from '../src/lib/server/sources/zdf/client.ts';
+import { mapGraphqlEpisode, type RawGqlEpisode } from '../src/lib/server/sources/zdf/graphql.ts';
+import { ZdfSource } from '../src/lib/server/sources/zdf/index.ts';
 import { parseMasterPlaylist, parseMediaPlaylist } from '../src/lib/server/hls.ts';
 import { episodeInfo, mapItem } from '../src/lib/server/sources/zdf/mappers.ts';
 import {
@@ -23,19 +25,25 @@ import {
 } from '../src/lib/server/sources/zdf/series.ts';
 import { buildStreams, listQualityUrls, ptmdUrl } from '../src/lib/server/sources/zdf/streams.ts';
 import { extractApiToken } from '../src/lib/server/sources/zdf/token.ts';
-import type { SearchTerms } from '../src/lib/shared/types.ts';
+import type { SearchTerms, SeriesDetail } from '../src/lib/shared/types.ts';
 
 const fixture = (name: string) => readFile(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 
 const HOME = String.raw`{\"videoToken\":{\"apiToken\":\"token-1\"}}`;
 
+type GraphqlHandler = (query: string, variables: Record<string, unknown>) => unknown;
+
 /** A fake ZDF: answers by URL path and records the requests. */
-function fakeZdf(routes: Record<string, unknown>) {
+function fakeZdf(routes: Record<string, unknown>, graphql?: GraphqlHandler) {
 	const requests: { url: URL; headers: Headers }[] = [];
 	const fetchImpl: Fetch = async (input, init) => {
 		const url = new URL(String(input));
 		requests.push({ url, headers: new Headers(init?.headers) });
 		if (url.href === 'https://www.zdf.de/') return new Response(HOME);
+		if (url.pathname === '/graphql' && graphql) {
+			const sent = JSON.parse(String(init?.body));
+			return new Response(JSON.stringify(graphql(sent.query, sent.variables)));
+		}
 		const body = routes[url.pathname + url.search] ?? routes[url.pathname];
 		if (body === undefined) return new Response('', { status: 404 });
 		return new Response(typeof body === 'string' ? body : JSON.stringify(body));
@@ -323,5 +331,179 @@ describe('series', () => {
 		]);
 		expect(detail?.series.id).toBe('zdf:serie-100');
 		expect(detail?.seasons[0]?.episodes[0]?.seriesId).toBe('zdf:serie-100');
+	});
+});
+
+const node = (id: string, episode: number, extra: RawGqlEpisode = {}): RawGqlEpisode => ({
+	canonical: id,
+	sharingUrl: `https://www.zdf.de/video/shows/show-100/${id}`,
+	title: id,
+	episodeInfo: { episodeNumber: episode },
+	currentMedia: { nodes: [{ duration: 1800, vodMediaType: 'DEFAULT' }] },
+	...extra
+});
+
+const season = (number: number, nodes: RawGqlEpisode[], endCursor?: string) => ({
+	number,
+	episodes: { pageInfo: { hasNextPage: Boolean(endCursor), endCursor }, nodes }
+});
+
+const collection = (...nodes: unknown[]) => ({
+	data: { smartCollectionByCanonical: { seasons: { nodes } } }
+});
+
+/** The ids of every season, in order */
+const numbers = (detail: SeriesDetail | null) =>
+	detail?.seasons.map((entry) => [entry.number, entry.episodes.map((e) => e.id)]);
+
+describe('seasons from the website API', () => {
+	const page = 'https://www.zdf.de/serien/show-100';
+	const document: RawDocument = {
+		id: 'show-100',
+		title: 'Show',
+		[SHARING_URL]: page,
+		module: [
+			{
+				teaser: ['known', 'extra'].map((id) => ({
+					[TARGET]: {
+						id,
+						contentType: 'episode',
+						title: `${id} document`,
+						tvService: 'ZDFneo',
+						editorialDate: '2026-07-17',
+						[BRAND]: { [TARGET]: { id: 'show-100' } },
+						mainVideoContent: { [TARGET]: {} }
+					}
+				}))
+			}
+		]
+	};
+
+	it('maps an episode', () => {
+		const series = { id: 'zdf:show-100', title: 'Show' };
+		const item = mapGraphqlEpisode(
+			node('folge-100', 7, {
+				leadParagraph: 'Text',
+				editorialDate: '2026-01-30T21:30:00Z',
+				productionYear: 2026,
+				contentOwner: { title: 'ZDF' },
+				availability: { vod: { visibleTo: '2027-01-30T22:00:00Z', fsk: 'FSK 12' } },
+				teaser: {
+					title: 'Titel',
+					imageWithoutLogo: {
+						layouts: { dim768X432: 'https://img.test/s', dim1920X1080: 'http://img.test/l' }
+					}
+				},
+				streamingOptions: { ad: true, ut: false },
+				currentMedia: {
+					nodes: [
+						{ duration: 1, vodMediaType: 'DGS' },
+						{ duration: 2217, vodMediaType: 'DEFAULT' }
+					]
+				}
+			}),
+			2026,
+			series
+		);
+		expect(item).toMatchObject({
+			id: 'zdf:folge-100',
+			type: 'episode',
+			title: 'Titel',
+			description: 'Text',
+			imageUrl: 'https://img.test/s',
+			posterUrl: null,
+			channel: 'ZDF',
+			seriesId: 'zdf:show-100',
+			season: 2026,
+			episode: 7,
+			durationSeconds: 2217,
+			availableUntil: '2027-01-30T22:00:00Z',
+			fsk: 12,
+			year: 2026,
+			hasAudioDescription: true,
+			hasSubtitles: false
+		});
+		const unrated = node('a', 1, { availability: { vod: { fsk: 'none' } } });
+		expect(mapGraphqlEpisode(unrated, 1, series)?.fsk).toBeNull();
+		expect(mapGraphqlEpisode({ ...unrated, canonical: null }, 1, series)).toBeNull();
+		expect(mapGraphqlEpisode({ ...unrated, currentMedia: null }, 1, series)).toBeNull();
+	});
+
+	it('numbers the episodes and keeps the other listed videos', async () => {
+		const { client, requests } = fakeZdf({ '/serien/show-100': 'Staffel 1 Staffel 2' }, () =>
+			collection(season(2026, [node('known', 1), node('new', 2)]), season(2025, [node('old', 38)]))
+		);
+
+		const detail = await buildSeries(client, 'show-100', document);
+
+		expect(numbers(detail)).toEqual([
+			[2025, ['zdf:old']],
+			[2026, ['zdf:known', 'zdf:new']],
+			[null, ['zdf:extra']]
+		]);
+		// The document knows more about a title than the season list does
+		expect(detail?.seasons[1]?.episodes[0]).toMatchObject({
+			title: 'known document',
+			channel: 'ZDFneo',
+			season: 2026,
+			episode: 1
+		});
+		// No season pages are read on top
+		expect(requests.filter(({ url }) => url.search.includes('staffel'))).toEqual([]);
+		for (const { url, headers } of requests) {
+			expect(headers.has('Api-Auth')).toBe(url.host === 'api.zdf.de');
+		}
+	});
+
+	it('reads a long season page by page', async () => {
+		const asked: Record<string, unknown>[] = [];
+		const { client } = fakeZdf({}, (_, variables) => {
+			asked.push(variables);
+			if (!variables.after) {
+				return collection(season(2026, [node('a', 1)]), season(2025, [node('b', 1)], 'more'));
+			}
+			return collection(season(2025, [node('c', 2)]));
+		});
+
+		const detail = await buildSeries(client, 'show-100', { id: 'show-100', title: 'Show' });
+
+		expect(numbers(detail)).toEqual([
+			[2025, ['zdf:b', 'zdf:c']],
+			[2026, ['zdf:a']]
+		]);
+		expect(asked[1]).toEqual({ canonical: 'show-100', index: 1, after: 'more' });
+	});
+
+	it.each([
+		['knows no seasons', { data: { smartCollectionByCanonical: null } }],
+		['rejects the query', { errors: [{ message: 'Cannot query field' }] }],
+		['leaves a season out', collection({ number: 1, episodes: null })]
+	])('falls back to the listed videos if the API %s', async (_, answer) => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const { client } = fakeZdf({}, () => answer);
+		const detail = await buildSeries(client, 'show-100', document);
+		expect(numbers(detail)).toEqual([[null, ['zdf:known', 'zdf:extra']]]);
+		warn.mockRestore();
+	});
+
+	it('numbers a single episode', async () => {
+		const routes = {
+			'/content/documents/folge.json': {
+				id: 'folge',
+				contentType: 'episode',
+				mainVideoContent: { [TARGET]: {} }
+			}
+		};
+		const answered = fakeZdf(routes, () => ({
+			data: { videoByCanonical: { episodeInfo: { seasonNumber: 2026, episodeNumber: 31 } } }
+		}));
+		await expect(new ZdfSource(answered.client).detail('folge')).resolves.toMatchObject({
+			item: { season: 2026, episode: 31 }
+		});
+
+		const unavailable = fakeZdf(routes);
+		await expect(new ZdfSource(unavailable.client).detail('folge')).resolves.toMatchObject({
+			item: { season: null, episode: null }
+		});
 	});
 });

@@ -60,7 +60,8 @@ async function download(
 ) {
 	const signal = new AbortController().signal;
 	const playlists = await loadPlaylists(URLS, signal, cdn.fetchImpl);
-	return downloadSegments(playlists!, directory, {
+	if (playlists?.kind !== 'segments') throw new Error('expected segments');
+	return downloadSegments(playlists, directory, {
 		key: '1080p/main',
 		connections: 3,
 		signal,

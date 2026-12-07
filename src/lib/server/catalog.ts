@@ -138,6 +138,9 @@ export class Catalog {
 		return {
 			qualities,
 			audioTracks: streams.audioTracks,
+			originalAudio: streams.qualities.some(
+				({ stream }) => stream.kind === 'hls' && stream.tracks.main?.language !== undefined
+			),
 			hasSubtitles: streams.captionsUrl !== null,
 			durationSeconds: streams.durationSeconds
 		};

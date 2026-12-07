@@ -1,7 +1,7 @@
 /**
  * ffmpeg copies one HLS rendition into an MP4 without re-encoding, normally from the
- * segments downloaded before. Video and audio can come from separate playlists, which is
- * how the audio description is selected.
+ * segments or files downloaded before. Video and audio can come from separate inputs,
+ * which is how the audio description is selected.
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -10,10 +10,13 @@ import type { TransferProgress } from './ranged.ts';
 
 export interface RemuxOptions {
 	ffmpegPath: string;
-	/** Playlists: addresses, or file names relative to `cwd` */
+	/** Playlist addresses, or names of playlists or MP4 files relative to `cwd` */
 	video: string;
 	audio?: string;
-	source: 'local' | 'network';
+	/** What the inputs are: downloaded segments, downloaded files or remote playlists */
+	source: 'local' | 'files' | 'network';
+	/** Of the audio, as ISO 639-2; German if not given */
+	language?: string;
 	cwd?: string;
 	output: string;
 	durationSeconds: number | null;
@@ -23,16 +26,18 @@ export interface RemuxOptions {
 
 const STALL_TIMEOUT_MS = 3 * 60 * 1000;
 
-/** Playlists carry remote content, so each kind may only open what it is made of. */
+/** The inputs carry remote content, so each kind may only open what it is made of. */
 const INPUT_RULES: Record<RemuxOptions['source'], string[]> = {
 	local: ['-protocol_whitelist', 'file', '-allowed_extensions', 'ts'],
+	// The fixed format keeps a file that is really a playlist from being read as one
+	files: ['-protocol_whitelist', 'file', '-f', 'mov'],
 	network: ['-protocol_whitelist', 'http,https,tcp,tls,crypto']
 };
 
 export function ffmpegArguments(
-	options: Pick<RemuxOptions, 'video' | 'audio' | 'source' | 'output'>
+	options: Pick<RemuxOptions, 'video' | 'audio' | 'source' | 'output' | 'language'>
 ): string[] {
-	const input = (playlist: string) => [...INPUT_RULES[options.source], '-i', playlist];
+	const input = (name: string) => [...INPUT_RULES[options.source], '-i', name];
 	return [
 		'-hide_banner',
 		'-loglevel',
@@ -47,9 +52,9 @@ export function ffmpegArguments(
 		options.audio ? '1:a:0' : '0:a:0?',
 		'-c',
 		'copy',
-		// Not every playlist carries a language tag, and the tracks offered here are German
+		// Not every playlist carries a language tag
 		'-metadata:s:a:0',
-		'language=deu',
+		`language=${options.language ?? 'deu'}`,
 		'-movflags',
 		'+faststart',
 		'-f',

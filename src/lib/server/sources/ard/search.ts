@@ -26,8 +26,9 @@ export function searchPath(kind: Kind, terms: SearchTerms, page: number): string
 	return `/search-system/search/${kind}/ard?${params}`;
 }
 
-/** ZDF titles are also listed here, but they come from the ZDF source. */
-const isOwn = (teaser: RawTeaser) => teaser.publicationService?.partner !== 'zdf';
+/** ZDF and ARTE titles are also listed here, but they come from their own sources. */
+const isOwn = (teaser: RawTeaser) =>
+	!['zdf', 'arte'].includes(teaser.publicationService?.partner ?? '');
 
 function showItem(teaser: RawTeaser): MediaItem[] {
 	// A show of kind SINGLE is a film's page; the film itself is among the videos.

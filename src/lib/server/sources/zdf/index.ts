@@ -1,7 +1,8 @@
-import type { ItemDetail, SearchTerms } from '../../../shared/types.ts';
+import type { ItemDetail, MediaItem, SearchTerms } from '../../../shared/types.ts';
 import { AppError } from '../../errors.ts';
 import type { ResolvedStreams, Source, SourcePage } from '../source.ts';
 import { ZdfClient } from './client.ts';
+import { episodeNumbers } from './graphql.ts';
 import { isMovieBrandId, mapItem } from './mappers.ts';
 import { search } from './search.ts';
 import { buildSeries } from './series.ts';
@@ -25,7 +26,7 @@ export class ZdfSource implements Source {
 		if (document.contentType !== 'brand') {
 			const item = mapItem(document);
 			if (!item) throw new AppError('Zu diesem Eintrag gibt es kein Video.', 404);
-			return { kind: 'video', item };
+			return { kind: 'video', item: await this.#numbered(item, id) };
 		}
 
 		const series = await buildSeries(this.#client, id, document);
@@ -42,6 +43,13 @@ export class ZdfSource implements Source {
 			}
 		}
 		return { kind: 'series', ...series };
+	}
+
+	/** Documents often lack the numbers that the downloaded file is named by. */
+	async #numbered(item: MediaItem, id: string): Promise<MediaItem> {
+		if (item.type !== 'episode' || item.season !== null) return item;
+		const numbers = await episodeNumbers(this.#client, id).catch(() => null);
+		return numbers ? { ...item, ...numbers } : item;
 	}
 
 	async streams(id: string): Promise<ResolvedStreams> {

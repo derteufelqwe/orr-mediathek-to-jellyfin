@@ -90,6 +90,8 @@ export interface QualityOption {
 export interface StreamOptions {
 	qualities: QualityOption[];
 	audioTracks: AudioTrack[];
+	/** The main track is not German; there is no German one */
+	originalAudio: boolean;
 	hasSubtitles: boolean;
 	durationSeconds: number | null;
 }

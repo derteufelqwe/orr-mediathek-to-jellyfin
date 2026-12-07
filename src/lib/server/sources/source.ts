@@ -20,6 +20,8 @@ export interface AdaptiveTrack {
 	video: string;
 	/** Only if the audio has a playlist of its own */
 	audio?: string;
+	/** ISO 639-2 code of the spoken language, if it is not German */
+	language?: string;
 }
 
 export type Stream =

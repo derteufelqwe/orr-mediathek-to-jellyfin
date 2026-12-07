@@ -5,7 +5,7 @@
 import { compareQuality } from '../../../shared/quality.ts';
 import type { AudioTrack } from '../../../shared/types.ts';
 import { AppError } from '../../errors.ts';
-import { parseMasterPlaylist, type HlsMaster, type HlsVariant } from '../../hls.ts';
+import { parseMasterPlaylist, pickAudio, type HlsMaster, type HlsVariant } from '../../hls.ts';
 import {
 	availableTracks,
 	type AdaptiveTrack,
@@ -35,9 +35,7 @@ export function mediaByTrack(collection: RawMediaCollection): Record<AudioTrack,
  * few list it separately, and then it has to be fetched too.
  */
 function adaptive(variant: HlsVariant, master: HlsMaster, described: boolean): AdaptiveTrack {
-	const renditions = master.audio.filter((entry) => entry.isAudioDescription === described);
-	const rendition = renditions.find((entry) => entry.isDefault) ?? renditions[0];
-	return { video: variant.url, audio: rendition?.url };
+	return { video: variant.url, audio: pickAudio(master, described)?.url };
 }
 
 function captions(collection: RawMediaCollection): string | null {

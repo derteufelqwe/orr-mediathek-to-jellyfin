@@ -12,6 +12,12 @@ const MAX_REDIRECTS = 5;
 
 export type Fetch = typeof fetch;
 
+interface ApiRequest {
+	method?: string;
+	headers?: Record<string, string>;
+	body?: string;
+}
+
 export class ZdfClient {
 	readonly #fetch: Fetch;
 	readonly #token: TokenProvider;
@@ -23,27 +29,31 @@ export class ZdfClient {
 
 	/** Loads a public page or playlist. No credentials are sent. */
 	async getText(url: string): Promise<string> {
-		const response = await this.#request(url, HEADERS);
+		const response = await this.#request(url, { headers: HEADERS });
 		if (!response.ok) throw httpError(url, response.status);
 		return response.text();
 	}
 
-	/** Calls the API with the video token, refreshing it once if it is rejected. */
+	/** Calls the API with the video token. */
 	async getJson<T>(path: string): Promise<T> {
 		const url = new URL(path, API_ORIGIN);
 		// The token must never leave ZDF's API host
 		if (url.origin !== API_ORIGIN) throw new AppError(`Unerwartete API-Adresse: ${url.host}`, 502);
+		return (await this.#api(url)) as T;
+	}
 
-		const send = async () =>
-			this.#request(url.href, { ...HEADERS, 'Api-Auth': `Bearer ${await this.#token.get()}` });
-
-		let response = await send();
-		if (response.status === 401 || response.status === 403) {
-			this.#token.invalidate();
-			response = await send();
+	/** Runs a query against the API the website itself uses. */
+	async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+		const answer = (await this.#api(new URL('/graphql', API_ORIGIN), {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ query, variables })
+		})) as { data?: T | null; errors?: { message?: string }[] };
+		if (!answer.data) {
+			const reason = answer.errors?.[0]?.message ?? 'leere Antwort';
+			throw new AppError(`ZDF antwortet mit Fehler: ${reason}`, 502);
 		}
-		if (!response.ok) throw httpError(url.href, response.status);
-		return (await response.json()) as T;
+		return answer.data;
 	}
 
 	/** Fetches a content document, following ZDF's in-body redirects. */
@@ -58,9 +68,30 @@ export class ZdfClient {
 		throw new AppError('Zu viele Weiterleitungen bei ZDF.', 502);
 	}
 
-	async #request(url: string, headers: Record<string, string>): Promise<Response> {
+	/** An authenticated call, refreshing the token once if it is rejected. */
+	async #api(url: URL, init: ApiRequest = {}): Promise<unknown> {
+		const send = async () =>
+			this.#request(url.href, {
+				...init,
+				headers: {
+					...HEADERS,
+					...init.headers,
+					'Api-Auth': `Bearer ${await this.#token.get()}`
+				}
+			});
+
+		let response = await send();
+		if (response.status === 401 || response.status === 403) {
+			this.#token.invalidate();
+			response = await send();
+		}
+		if (!response.ok) throw httpError(url.href, response.status);
+		return response.json();
+	}
+
+	async #request(url: string, init: ApiRequest): Promise<Response> {
 		try {
-			return await this.#fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+			return await this.#fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
 		} catch (error) {
 			throw new AppError(`ZDF ist nicht erreichbar (${new URL(url).host}).`, 502, {
 				cause: error

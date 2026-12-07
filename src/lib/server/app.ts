@@ -23,6 +23,7 @@ import { JsonStore } from './download/store.ts';
 import { Jellyfin } from './jellyfin.ts';
 import { Library } from './library.ts';
 import { ArdSource } from './sources/ard/index.ts';
+import { ArteSource } from './sources/arte/index.ts';
 import { ZdfSource } from './sources/zdf/index.ts';
 
 export interface App {
@@ -44,7 +45,7 @@ async function createApp(): Promise<App> {
 	await mkdir(downloadDir, { recursive: true });
 	await mkdir(dataDir, { recursive: true });
 
-	const catalog = new Catalog([new ZdfSource(), new ArdSource()]);
+	const catalog = new Catalog([new ZdfSource(), new ArdSource(), new ArteSource()]);
 	const library = new Library(path.join(dataDir, 'library.json'), downloadDir);
 	await library.load();
 	const jellyfin = new Jellyfin(JELLYFIN_URL, JELLYFIN_API_KEY);

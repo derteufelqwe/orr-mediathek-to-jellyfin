@@ -72,6 +72,10 @@
 	void load();
 
 	const allEpisodes = $derived(detail?.seasons.flatMap((season) => season.episodes) ?? []);
+	/** Without the group of episodes that have no number */
+	const seasonCount = $derived(
+		detail?.seasons.filter((season) => season.number !== null).length ?? 0
+	);
 	const picked = new Set(initialScope.kind === 'picked' ? initialScope.episodeIds : []);
 	const episodes = $derived(
 		allEpisodes.filter((episode) => {
@@ -162,7 +166,7 @@
 >
 	{#snippet meta()}
 		{#if detail}
-			<span>{count(detail.seasons.length, 'Staffel', 'Staffeln')}</span>
+			{#if seasonCount}<span>{count(seasonCount, 'Staffel', 'Staffeln')}</span>{/if}
 			<span>{count(allEpisodes.length, 'Folge', 'Folgen')}</span>
 			{#if detail.series.channel}<span>{detail.series.channel}</span>{/if}
 		{/if}
@@ -212,7 +216,7 @@
 		<div class="stack">
 			<ChoicePicker legend="Qualität" {choices} bind:value={quality} />
 			<p class="meta">
-				Fehlt einer Folge diese Auflösung, wird ihre beste geladen. Größen sind geschätzt.
+				Fehlt einer Folge diese Auflösung, wird die nächstliegende geladen. Größen sind geschätzt.
 			</p>
 		</div>
 
