@@ -3,7 +3,9 @@
  * It can leave out whole seasons, so those are read from the season pages the way the
  * reference tool does it.
  */
-import type { MediaItem, Season, SeriesDetail } from '../../shared/types.ts';
+import type { SeriesDetail } from '../../../shared/types.ts';
+import { mapLimited } from '../../map-limited.ts';
+import { groupSeasons } from '../seasons.ts';
 import { SITE_ORIGIN, type ZdfClient } from './client.ts';
 import { episodeInfo, mapItem } from './mappers.ts';
 import {
@@ -15,7 +17,6 @@ import {
 	type RawModule
 } from './raw-types.ts';
 
-const CONCURRENCY = 8;
 const MAX_SCRAPED_EPISODES = 400;
 
 function teaserTargets(module: RawModule): RawDocument[] {
@@ -44,24 +45,6 @@ export function listedEpisodes(document: RawDocument, seriesIds: string[]): RawD
 	return [...byId.values()];
 }
 
-export function groupSeasons(episodes: MediaItem[]): Season[] {
-	const groups = new Map<number | null, MediaItem[]>();
-	for (const episode of episodes) {
-		groups.set(episode.season, [...(groups.get(episode.season) ?? []), episode]);
-	}
-	const aired = (item: MediaItem) => item.airedAt ?? '';
-	return [...groups.entries()]
-		.sort(([a], [b]) => (a ?? Number.MAX_SAFE_INTEGER) - (b ?? Number.MAX_SAFE_INTEGER))
-		.map(([number, list]) => ({
-			number,
-			episodes: list.sort((a, b) =>
-				number === null
-					? aired(b).localeCompare(aired(a))
-					: (a.episode ?? 0) - (b.episode ?? 0) || aired(a).localeCompare(aired(b))
-			)
-		}));
-}
-
 export async function buildSeries(
 	client: ZdfClient,
 	requestedId: string,
@@ -77,7 +60,8 @@ export async function buildSeries(
 	// Series documents have no text of their own, but their page does
 	const series = { ...mapped, description: mapped.description || pageDescription(page) };
 
-	const ids = [...new Set([series.id, requestedId])];
+	// The site's own ids, which is what its documents refer to
+	const ids = [...new Set([document.id ?? requestedId, requestedId])];
 	const listed = listedEpisodes(document, ids);
 	const scraped = pageUrl?.startsWith(`${SITE_ORIGIN}/serien/`)
 		? await scrapeMissing(client, pageUrl, page, listed, ids)
@@ -150,17 +134,4 @@ async function scrapeMissing(
 		(entry): entry is RawDocument =>
 			entry !== null && entry.contentType === 'episode' && belongsTo(entry, ids)
 	);
-}
-
-async function mapLimited<T, R>(values: T[], task: (value: T) => Promise<R>): Promise<R[]> {
-	const results = new Array<R>(values.length);
-	let next = 0;
-	const worker = async () => {
-		while (next < values.length) {
-			const index = next++;
-			results[index] = await task(values[index] as T);
-		}
-	};
-	await Promise.all(Array.from({ length: Math.min(CONCURRENCY, values.length) }, worker));
-	return results;
 }

@@ -1,15 +1,12 @@
 /** Authenticated access to zdf.de and api.zdf.de. */
-import { AppError } from '../errors.ts';
+import { AppError } from '../../errors.ts';
+import { REQUEST_HEADERS as HEADERS } from '../source.ts';
 import { MOVED_PERMANENTLY, type RawDocument } from './raw-types.ts';
 import { TokenProvider } from './token.ts';
 
 export const SITE_ORIGIN = 'https://www.zdf.de';
 export const API_ORIGIN = 'https://api.zdf.de';
 
-const HEADERS = {
-	'User-Agent': 'Mozilla/5.0 (compatible; Mediathek-Loader/0.1)',
-	'Accept-Language': 'de-DE,de;q=0.9'
-};
 const TIMEOUT_MS = 30_000;
 const MAX_REDIRECTS = 5;
 

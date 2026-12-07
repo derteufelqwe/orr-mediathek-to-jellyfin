@@ -3,6 +3,7 @@ import type { Batch, Job, QueueSnapshot } from '../../shared/types.ts';
 import { moveUnit } from '../../shared/units.ts';
 import { AppError, errorMessage } from '../errors.ts';
 import type { Library } from '../library.ts';
+import { upgradeItem } from '../migrate.ts';
 import type { TransferProgress } from './ranged.ts';
 import type { JobRunner } from './runner.ts';
 import type { JsonStore } from './store.ts';
@@ -62,6 +63,7 @@ export class DownloadQueue {
 		this.#batches = state?.batches ?? [];
 		this.#jobs = (state?.jobs ?? []).map((job) => ({
 			...job,
+			item: upgradeItem(job.item),
 			state: job.state === 'active' ? 'queued' : job.state,
 			progress: job.state === 'active' && !job.resumable ? 0 : job.progress,
 			bytesPerSecond: 0

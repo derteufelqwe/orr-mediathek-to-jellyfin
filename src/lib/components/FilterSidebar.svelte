@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { search } from '#lib/client/search.svelte.ts';
+	import { SOURCE_IDS, SOURCES, unsupported } from '#lib/shared/sources.ts';
 	import type { SearchType } from '#lib/shared/types.ts';
+	import SourceLogo from './SourceLogo.svelte';
 
 	const TYPES: [SearchType, string][] = [
 		['all', 'Alles'],
@@ -20,15 +22,35 @@
 			<input type="checkbox" bind:checked={search.missingOnly} />Nur was Jellyfin fehlt
 		</label>
 		<fieldset>
+			<legend>Quelle</legend>
+			{#each SOURCE_IDS as id (id)}
+				{@const checked = search.sources.includes(id)}
+				{@const reason = checked ? unsupported(id, search) : null}
+				<label class="check">
+					<input
+						type="checkbox"
+						value={id}
+						bind:group={search.sources}
+						onchange={() => search.changed()}
+						disabled={checked && search.sources.length === 1}
+					/>
+					<SourceLogo source={id} size={14} />{SOURCES[id].shortName}
+				</label>
+				{#if reason}<p class="reason">{SOURCES[id].shortName}: {reason}</p>{/if}
+			{/each}
+		</fieldset>
+		<fieldset>
 			<legend>Typ</legend>
 			{#each TYPES as [value, label] (value)}
-				<label class="check">
+				{@const offered = search.sources.some((id) => SOURCES[id].types.includes(value))}
+				<label class="check" class:muted={!offered}>
 					<input
 						type="radio"
 						name="type"
 						{value}
 						bind:group={search.type}
 						onchange={() => search.changed()}
+						disabled={!offered}
 					/>{label}
 				</label>
 			{/each}
@@ -81,6 +103,11 @@
 	}
 	legend + * {
 		clear: left;
+	}
+	.reason {
+		margin-left: 24px;
+		font-size: 13px;
+		color: var(--warn);
 	}
 	@media (max-width: 900px) {
 		summary {

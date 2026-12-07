@@ -1,6 +1,6 @@
 /**
- * Turns a download request from the browser into queue jobs. Item details come from ZDF,
- * never from the request; names are checked with the same rules the dialogs preview.
+ * Turns a download request from the browser into queue jobs. Item details come from
+ * the source, never from the request; names are checked with the same rules the dialogs preview.
  */
 import { nameProblem, planSeries, safeName, singleTarget } from '../shared/naming.ts';
 import type {
@@ -10,9 +10,9 @@ import type {
 	SeriesDownloadRequest,
 	SingleDownloadRequest
 } from '../shared/types.ts';
+import type { Catalog } from './catalog.ts';
 import type { DownloadQueue, NewJob } from './download/queue.ts';
 import { AppError } from './errors.ts';
-import type { Catalog } from './zdf/catalog.ts';
 
 export interface DownloadServices {
 	catalog: Pick<Catalog, 'video' | 'series'>;

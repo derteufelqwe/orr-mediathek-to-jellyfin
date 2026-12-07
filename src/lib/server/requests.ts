@@ -1,15 +1,15 @@
 /** Validation of everything the browser sends. */
+import { parseItemKey, SOURCE_IDS } from '../shared/sources.ts';
 import type {
 	DownloadOptions,
 	DownloadRequest,
 	Metadata,
+	SearchCursor,
 	SearchQuery,
 	SearchSort,
 	SearchType
 } from '../shared/types.ts';
 import { AppError } from './errors.ts';
-
-const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,300}$/;
 
 const invalid = (what: string) => new AppError(`Ungültige Anfrage: ${what}`);
 
@@ -34,8 +34,8 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], what: st
 }
 
 export function itemId(value: unknown): string {
-	const id = text(value, 'id', 301);
-	if (!ID.test(id)) throw invalid('id');
+	const id = text(value, 'id', 305);
+	if (!parseItemKey(id)) throw invalid('id');
 	return id;
 }
 
@@ -94,9 +94,26 @@ export function downloadRequest(value: unknown): DownloadRequest {
 	throw invalid('kind');
 }
 
+/** "zdf,ard"; all sources if not given */
+function sources(value: string | null): SearchQuery['sources'] {
+	if (value === null) return [...SOURCE_IDS];
+	return [...new Set(value.split(',').map((id) => oneOf(id, SOURCE_IDS, 'src')))];
+}
+
+/** "zdf:3,ard:1": the page each source continues with */
+function cursor(value: string | null): SearchCursor | null {
+	if (value === null) return null;
+	const pages: SearchCursor = {};
+	for (const part of value.split(',')) {
+		const [id, number = '', ...rest] = part.split(':');
+		const page = Number(number);
+		if (rest.length || !/^\d{1,3}$/.test(number) || page > 500) throw invalid('cursor');
+		pages[oneOf(id, SOURCE_IDS, 'cursor')] = page;
+	}
+	return pages;
+}
+
 export function searchQuery(params: URLSearchParams): SearchQuery {
-	const page = Number(params.get('page') ?? 1);
-	if (!Number.isInteger(page) || page < 1 || page > 500) throw invalid('page');
 	return {
 		q: text(params.get('q')?.trim() ?? '', 'q', 200),
 		type: oneOf<SearchType>(
@@ -107,6 +124,7 @@ export function searchQuery(params: URLSearchParams): SearchQuery {
 		audioDescription: params.get('ad') === '1',
 		subtitles: params.get('ut') === '1',
 		sort: oneOf<SearchSort>(params.get('sort') ?? 'relevance', ['relevance', 'date'], 'sort'),
-		page
+		sources: sources(params.get('src')),
+		cursor: cursor(params.get('cursor'))
 	};
 }

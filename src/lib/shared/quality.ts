@@ -1,6 +1,6 @@
 import type { QualityOption } from './types.ts';
 
-/** Names ZDF uses for direct files, best first. */
+/** Vague names some sites give their direct files, best first. */
 const FILE_QUALITIES = ['uhd', 'fhd', 'hd', 'veryhigh', 'high', 'med', 'low'];
 
 const parseResolution = (id: string) => {
@@ -8,17 +8,21 @@ const parseResolution = (id: string) => {
 	return match ? { height: Number(match[1]), fps: Number(match[2] ?? 0) } : null;
 };
 
-/** Sorts the best option first: real resolutions before ZDF's vaguer file names. */
+/** Adaptive streams ("720p50"), then files with a known height, then named files. */
+function rank(id: string): [group: number, order: number, fps: number] {
+	const stream = parseResolution(id);
+	if (stream) return [0, -stream.height, -stream.fps];
+	const file = /^mp4-(\d+)p$/.exec(id);
+	if (file) return [1, -Number(file[1]), 0];
+	const named = FILE_QUALITIES.indexOf(id);
+	return [2, named < 0 ? FILE_QUALITIES.length : named, 0];
+}
+
+/** Sorts the best option first. */
 export function compareQuality(a: QualityOption, b: QualityOption): number {
-	const left = parseResolution(a.id);
-	const right = parseResolution(b.id);
-	if (left && right) return right.height - left.height || right.fps - left.fps;
-	if (left || right) return left ? -1 : 1;
-	const rank = (id: string) => {
-		const index = FILE_QUALITIES.indexOf(id);
-		return index < 0 ? FILE_QUALITIES.length : index;
-	};
-	return rank(a.id) - rank(b.id);
+	const left = rank(a.id);
+	const right = rank(b.id);
+	return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
 }
 
 /**

@@ -1,12 +1,14 @@
 <!-- The head of a title page: its picture fading into the page, with the facts over it -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
+	import { titleParams } from '#lib/shared/sources.ts';
+	import type { Snippet } from 'svelte';
 	import { formatDate, formatDuration } from '#lib/shared/format.ts';
 	import { episodeCode } from '#lib/shared/naming.ts';
 	import type { MediaItem, MediaType } from '#lib/shared/types.ts';
 	import Availability from './Availability.svelte';
 	import Flags from './Flags.svelte';
+	import SourceLogo from './SourceLogo.svelte';
 
 	interface Props {
 		item: MediaItem;
@@ -37,11 +39,12 @@
 	{/if}
 	<div class="content">
 		{#if item.seriesId}
-			<a class="series" href={resolve('/titel/[id]', { id: item.seriesId })}>
+			<a class="series" href={resolve('/titel/[source=source]/[id]', titleParams(item.seriesId))}>
 				Alle Folgen von {item.seriesTitle}
 			</a>
 		{/if}
 		<ul class="labels">
+			<li class="source"><SourceLogo source={item.source} size={18} /></li>
 			{#each labels as label, index (index)}<li>{label}</li>{/each}
 		</ul>
 		<h1>{item.title}</h1>
@@ -130,6 +133,12 @@
 		font-size: 13px;
 		background: rgb(255 255 255 / 0.14);
 		border-radius: 20px;
+	}
+	.labels .source {
+		display: flex;
+		align-items: center;
+		padding: 0;
+		background: none;
 	}
 	h1 {
 		font-size: clamp(32px, 5vw, 54px);

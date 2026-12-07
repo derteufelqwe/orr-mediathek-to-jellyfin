@@ -9,7 +9,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { AppError, errorMessage } from '../errors.ts';
-import { parseMediaPlaylist, type HlsMedia } from '../zdf/hls.ts';
+import { parseMediaPlaylist, type HlsMedia } from '../hls.ts';
 import {
 	DEFAULT_MAX_ATTEMPTS,
 	stallGuard,

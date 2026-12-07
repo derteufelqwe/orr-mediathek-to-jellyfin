@@ -78,7 +78,8 @@ export function seasonFolder(item: MediaItem): string {
 export function episodeFileName(item: MediaItem, seriesTitle: string, pattern: string): string {
 	// Episodes without numbers are named by air date, which Jellyfin understands as well
 	if (item.season === null || item.episode === null) {
-		const date = item.airedAt?.slice(0, 10) ?? item.id;
+		// The id without its source: colons are not allowed in file names
+		const date = item.airedAt?.slice(0, 10) ?? item.id.slice(item.id.indexOf(':') + 1);
 		return safeName(`${seriesTitle} - ${date} - ${item.title}`);
 	}
 	const name = pattern

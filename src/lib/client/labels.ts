@@ -31,5 +31,8 @@ const FILE_QUALITY_LABELS: Record<string, string> = {
 	low: 'Niedrig'
 };
 
-export const qualityLabel = (id: string): string =>
-	id === 'best' ? 'Beste' : (FILE_QUALITY_LABELS[id] ?? id);
+export const qualityLabel = (id: string): string => {
+	if (id === 'best') return 'Beste';
+	if (id.startsWith('mp4-')) return `MP4 ${id.slice(4)}`;
+	return FILE_QUALITY_LABELS[id] ?? id;
+};

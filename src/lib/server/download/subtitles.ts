@@ -1,4 +1,4 @@
-/** Converts ZDF's WebVTT captions to SubRip, which every player understands. */
+/** Converts the sites' WebVTT captions to SubRip, which every player understands. */
 
 const TIMING = /^((?:\d+:)?\d{2}:\d{2}\.\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}\.\d{3})/;
 

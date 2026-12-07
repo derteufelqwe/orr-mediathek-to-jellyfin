@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { titleParams } from '#lib/shared/sources.ts';
 	import { itemSubtitle } from '#lib/client/labels.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
 	import Availability from './Availability.svelte';
@@ -12,10 +13,10 @@
 
 <div class="grid">
 	{#each items as item (item.id)}
-		{@const href = resolve('/titel/[id]', { id: item.id })}
+		{@const href = resolve('/titel/[source=source]/[id]', titleParams(item.id))}
 		<article>
 			<a {href} tabindex="-1" aria-hidden="true">
-				<Thumbnail {item} showDuration={item.type !== 'series'} />
+				<Thumbnail {item} showSource showDuration={item.type !== 'series'} />
 			</a>
 			<div class="action"><DownloadButton {item} /></div>
 			<a class="title" {href}>{item.title}</a>

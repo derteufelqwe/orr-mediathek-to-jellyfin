@@ -1,5 +1,6 @@
 /** Turns ZDF documents and teasers into the app's `MediaItem`. */
-import type { MediaItem, MediaType } from '../../shared/types.ts';
+import { itemKey } from '../../../shared/sources.ts';
+import type { MediaItem, MediaType } from '../../../shared/types.ts';
 import { BRAND, SEASON, SHARING_URL, TARGET, type RawDocument } from './raw-types.ts';
 
 const THUMBNAIL_LAYOUTS = ['768x432', '640x360', '1280x720', '384x216'];
@@ -61,15 +62,19 @@ export function mapItem(document: RawDocument): MediaItem | null {
 	const numbers = type === 'episode' ? episodeInfo(document) : null;
 	const fsk = /\d+/.exec(String(programme?.fsk ?? video?.fsk ?? ''))?.[0];
 
+	const pageUrl = document[SHARING_URL];
+
 	return {
-		id: document.id,
+		id: itemKey('zdf', document.id),
+		source: 'zdf',
+		pageUrl: pageUrl?.startsWith('https://www.zdf.de/') ? pageUrl : null,
 		type,
 		title: (document.title ?? document.teaserHeadline ?? 'Ohne Titel').trim(),
 		description: (document.leadParagraph ?? document.teasertext ?? '').trim(),
 		imageUrl: pickImage(document, THUMBNAIL_LAYOUTS),
 		posterUrl: pickImage(document, POSTER_LAYOUTS),
 		channel: document.tvService ?? null,
-		seriesId: hasSeries ? (brand?.id ?? null) : null,
+		seriesId: hasSeries && brand?.id ? itemKey('zdf', brand.id) : null,
 		seriesTitle: hasSeries ? ((brand?.title ?? brand?.teaserHeadline)?.trim() ?? null) : null,
 		season: numbers?.season ?? null,
 		episode: numbers?.episode ?? null,

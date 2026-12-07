@@ -43,21 +43,31 @@ const send = <T = unknown>(method: 'POST' | 'PATCH' | 'DELETE', path: string, bo
 
 const segment = encodeURIComponent;
 
+/** "zdf:abc" is served at /api/items/zdf/abc */
+const itemPath = (key: string) => {
+	const colon = key.indexOf(':');
+	return `/api/items/${segment(key.slice(0, colon))}/${segment(key.slice(colon + 1))}`;
+};
+
 export const api = {
 	search(query: SearchQuery, signal?: AbortSignal) {
 		const params = new URLSearchParams({
 			q: query.q,
 			type: query.type,
 			sort: query.sort,
-			page: String(query.page)
+			src: query.sources.join(',')
 		});
+		if (query.cursor) {
+			const pages = Object.entries(query.cursor).map(([source, page]) => `${source}:${page}`);
+			params.set('cursor', pages.join(','));
+		}
 		if (query.audioDescription) params.set('ad', '1');
 		if (query.subtitles) params.set('ut', '1');
 		return request<SearchResult>(`/api/search?${params}`, { signal });
 	},
 	detail: (id: string, fetchImpl?: typeof fetch) =>
-		request<ItemDetail>(`/api/items/${segment(id)}`, {}, fetchImpl),
-	qualities: (id: string) => request<StreamOptions>(`/api/items/${segment(id)}/qualities`),
+		request<ItemDetail>(itemPath(id), {}, fetchImpl),
+	qualities: (id: string) => request<StreamOptions>(`${itemPath(id)}/qualities`),
 	status: () => request<ServerStatus>('/api/status'),
 	queueDownload: (body: DownloadRequest) => send<{ added: number }>('POST', '/api/downloads', body),
 	jobAction: (id: string, action: 'pause' | 'resume' | 'retry') =>

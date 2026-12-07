@@ -41,7 +41,7 @@
 			{/each}
 		{/if}
 	</div>
-	{#if placeholders}<p class="loading" role="status">{legend} wird geladen…</p>{/if}
+	{#if placeholders}<p class="sr-only" role="status">{legend} wird geladen…</p>{/if}
 </fieldset>
 
 <style>
@@ -108,14 +108,5 @@
 		.shimmer {
 			animation: none;
 		}
-	}
-	/* Only for screen readers */
-	.loading {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
 	}
 </style>

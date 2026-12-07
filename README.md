@@ -1,9 +1,10 @@
 # Mediathek-Loader
 
-Search the [ZDF Mediathek](https://www.zdf.de/) and download films, episodes and whole series
+Search the [ZDF Mediathek](https://www.zdf.de/) and the
+[ARD Mediathek](https://www.ardmediathek.de/) and download films, episodes and whole series
 into your Jellyfin library. The app does not play anything. The interface is in German.
 
-- Search for titles, browse the seasons of a series
+- Search both Mediatheken at once or one of them, browse the seasons of a series
 - Films and single episodes: quality, audio track (also audio description), subtitles, file
   name, folder and metadata
 - Whole series, seasons or hand-picked episodes with a naming pattern, as one batch
@@ -73,20 +74,28 @@ In Jellyfin, add the movies folder as a movie library and the shows folder as a 
 
 ## Good to know
 
-- **Qualities.** Resolutions such as `1080p50` come from ZDF's adaptive stream. Its segments
+- **Qualities.** Resolutions such as `1080p50` come from the adaptive stream. Its segments
   are downloaded in parallel and then merged into an MP4 by ffmpeg without re-encoding. While
   this runs, a hidden `.….segments` folder lies next to the target, so allow for about twice
-  the video's size. The "direct files" are lower in resolution; the `hd` file is a WebM. Both
-  kinds can be paused and continue where they stopped.
+  the video's size. The other choices are direct files: ZDF's are lower in resolution (the
+  `hd` one is a WebM), ARD's `MP4` files go up to 1080p. Both kinds can be paused and continue
+  where they stopped, except the adaptive streams of ARTE titles in the ARD Mediathek: ffmpeg
+  loads those itself, so they start over.
 - **"In Jellyfin"** means: downloaded by this app, and the file is still there. Files you added
   by other means are not recognised.
 - **Existing files** are not overwritten, unless the series dialog says so for an episode.
-- **Episode numbers.** ZDF has none for many shows. Those episodes are listed under "Weitere
-  Folgen" and named by air date.
-- **Availability.** ZDF removes titles after a while. Check that your use complies with ZDF's
-  terms and German copyright law.
-- **If search or downloads stop working**, ZDF has probably changed its site. `pnpm smoke`
-  checks search, series and stream resolution against the live API and shows where it fails.
+- **Episode numbers.** Many shows have none. Those episodes are listed under "Weitere
+  Folgen" and named by air date. ARD only has numbers where a title says them.
+- **One source per title.** Each Mediathek also lists some of the other's titles. Those are
+  left out, so ARD titles come from the ARD source and ZDF titles from the ZDF source.
+- **Differences.** The ARD search has no type for clips; it is then skipped and the search
+  page says so. ARD titles have no genre. Some are only available in Germany.
+- **Availability.** Both remove titles after a while. Check that your use complies with their
+  terms and German copyright law. The logos are their trademarks and only mark where a title
+  comes from.
+- **If search or downloads stop working**, a site has probably changed. `pnpm smoke` checks
+  search, series and stream resolution against the live APIs and shows where it fails
+  (`pnpm smoke --source ard "Tatort"`).
 
 ## Development
 
@@ -94,18 +103,22 @@ In Jellyfin, add the movies folder as a movie library and the shows folder as a 
 pnpm check    # types
 pnpm lint     # Prettier and ESLint
 pnpm test     # unit and integration tests, no network
-pnpm smoke    # live check against ZDF
+pnpm smoke    # live check against both sites
 ```
 
 ```
 src/lib/shared/             types and rules used by browser and server (naming, quality, queue)
-src/lib/server/zdf/         ZDF API: token, search, series, streams
+src/lib/server/sources/     one folder per website behind the interface in source.ts
 src/lib/server/download/    segment and ranged downloads, ffmpeg, queue, NFO, subtitles
-src/lib/server/             composition root, request validation, Jellyfin, library
+src/lib/server/             composition root, catalog, request validation, Jellyfin, library
 src/lib/client/             browser state
 src/lib/components/         UI
 src/routes/                 pages and the JSON API
 ```
+
+To add a website, implement `Source` (search, details, streams), describe what its search
+offers in `src/lib/shared/sources.ts`, add a logo to `SourceLogo.svelte` and register it in
+`src/lib/server/app.ts`.
 
 The ZDF access is a TypeScript reimplementation of the Python tool ZDF-LinkFinder.
 `mockup/index.html` is the design this app was built from.

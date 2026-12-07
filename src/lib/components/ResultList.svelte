@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { itemSubtitle } from '#lib/client/labels.ts';
 	import { formatDate, formatDuration } from '#lib/shared/format.ts';
+	import { SOURCES, titleParams } from '#lib/shared/sources.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
 	import Availability from './Availability.svelte';
 	import DownloadButton from './DownloadButton.svelte';
@@ -13,12 +14,14 @@
 
 <ul>
 	{#each items as item (item.id)}
-		{@const href = resolve('/titel/[id]', { id: item.id })}
+		{@const href = resolve('/titel/[source=source]/[id]', titleParams(item.id))}
 		<li>
-			<a class="image" {href} tabindex="-1" aria-hidden="true"><Thumbnail {item} /></a>
+			<a class="image" {href} tabindex="-1" aria-hidden="true"><Thumbnail {item} showSource /></a>
 			<div class="text">
 				<a {href}><strong>{item.title}</strong></a>
 				<div class="meta num">
+					<!-- The logo on the picture is hidden from screen readers -->
+					<span class="sr-only">{SOURCES[item.source].name}</span>
 					<span>{itemSubtitle(item)}</span>
 					{#if item.type !== 'series'}
 						{#if item.channel}<span>{item.channel}</span>{/if}

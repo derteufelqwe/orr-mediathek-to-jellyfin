@@ -1,4 +1,5 @@
-import type { MediaItem, SearchQuery, SearchResult, SearchType } from '../../shared/types.ts';
+import type { MediaItem, SearchTerms, SearchType } from '../../../shared/types.ts';
+import type { SourcePage } from '../source.ts';
 import type { ZdfClient } from './client.ts';
 import { isMovieBrandId, mapItem } from './mappers.ts';
 import { RESULTS, TARGET, type RawResultList } from './raw-types.ts';
@@ -15,11 +16,11 @@ const CONTENT_TYPES: Record<SearchType, string> = {
 	clip: 'clip'
 };
 
-export function searchPath(query: SearchQuery): string {
+export function searchPath(query: SearchTerms, page: number): string {
 	const params = new URLSearchParams({
 		q: query.q,
 		limit: String(PAGE_SIZE),
-		page: String(query.page),
+		page: String(page),
 		contentTypes: CONTENT_TYPES[query.type]
 	});
 	// ZDF takes one attribute; if both are wanted the other one is filtered below
@@ -32,10 +33,14 @@ export function searchPath(query: SearchQuery): string {
 	return `/search/documents?${params}`;
 }
 
-function usableItems(response: RawResultList, query: SearchQuery): MediaItem[] {
+/** ARD titles are also listed here, but they come from the ARD source. */
+const isArdMirror = (id: string | undefined) =>
+	/^(page-video|collection-index-page)-ard-/.test(id ?? '');
+
+function usableItems(response: RawResultList, query: SearchTerms): MediaItem[] {
 	return (response[RESULTS] ?? []).flatMap((hit) => {
 		const target = hit[TARGET];
-		const item = target ? mapItem(target) : null;
+		const item = target && !isArdMirror(target.id) ? mapItem(target) : null;
 		if (!item) return [];
 		// A film has a landing page and a video; only the video is useful
 		if (item.type === 'series' && isMovieBrandId(item.id)) return [];
@@ -48,12 +53,16 @@ function usableItems(response: RawResultList, query: SearchQuery): MediaItem[] {
  * ZDF ranks all film landing pages before the films themselves, so a whole page can be
  * useless. Further pages are read until there is enough to show.
  */
-export async function search(client: ZdfClient, query: SearchQuery): Promise<SearchResult> {
+export async function search(
+	client: ZdfClient,
+	query: SearchTerms,
+	firstPage: number
+): Promise<SourcePage> {
 	const items: MediaItem[] = [];
-	for (let page = query.page; ; page++) {
-		const response = await client.getJson<RawResultList>(searchPath({ ...query, page }));
+	for (let page = firstPage; ; page++) {
+		const response = await client.getJson<RawResultList>(searchPath(query, page));
 		items.push(...usableItems(response, query));
-		if (!response.next || items.length >= MIN_ITEMS || page - query.page + 1 >= MAX_PAGES) {
+		if (!response.next || items.length >= MIN_ITEMS || page - firstPage + 1 >= MAX_PAGES) {
 			return {
 				items,
 				total: response.totalResultsCount ?? items.length,

@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { selectQuality } from '../../shared/quality.ts';
-import type { AudioTrack, Job } from '../../shared/types.ts';
+import type { Job } from '../../shared/types.ts';
 import { AppError, errorMessage } from '../errors.ts';
 import { resolveInside } from '../paths.ts';
-import type { ResolvedQuality, ResolvedStreams } from '../zdf/streams.ts';
+import { hasTrack, type ResolvedStreams } from '../sources/source.ts';
 import { remuxHls } from './ffmpeg.ts';
 import { episodeNfo, movieNfo, tvShowNfo } from './nfo.ts';
 import { downloadRanged, partStatePath, type TransferProgress } from './ranged.ts';
@@ -43,12 +43,6 @@ const partPathOf = (file: string) => `${file}.part`;
 
 const removeDirectory = (directory: string) =>
 	rm(directory, { recursive: true, force: true, maxRetries: 3 });
-
-const hasAudio = (quality: ResolvedQuality, audio: AudioTrack): boolean => {
-	if (audio === 'main') return true;
-	const { source } = quality;
-	return Boolean(source.kind === 'hls' ? source.audioUrls[audio] : source.urls[audio]);
-};
 
 export function createRunner(dependencies: RunnerDependencies): JobRunner {
 	const { downloadDir, ffmpegPath, connections } = dependencies;
@@ -177,16 +171,18 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 			const streams = await dependencies.streams(job.item.id);
 			signal.throwIfAborted();
 
-			const candidates = streams.qualities.filter((entry) => hasAudio(entry, job.options.audio));
+			const candidates = streams.qualities.filter((entry) =>
+				hasTrack(entry.stream, job.options.audio)
+			);
 			if (job.options.audio === 'ad' && !candidates.length) {
 				throw new AppError('Für diesen Titel gibt es keine Audiodeskription.');
 			}
 			const quality = selectQuality(candidates, job.options.quality);
-			const { source } = quality;
+			const { stream } = quality;
 
 			const target =
-				source.kind === 'file' && source.extension !== '.mp4'
-					? job.target.replace(/\.mp4$/, source.extension)
+				stream.kind === 'file' && stream.extension !== '.mp4'
+					? job.target.replace(/\.mp4$/, stream.extension)
 					: job.target;
 			const file = resolveInside(downloadDir, target);
 			if (!job.overwrite && existsSync(file)) {
@@ -195,9 +191,12 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 			await mkdir(path.dirname(file), { recursive: true });
 			const part = partPathOf(file);
 
-			if (source.kind === 'hls') {
+			const missing = () => new AppError('Diese Tonspur gibt es in dieser Qualität nicht.');
+			if (stream.kind === 'hls') {
+				const urls = stream.tracks[job.options.audio];
+				if (!urls) throw missing();
 				await downloadAdaptive({
-					urls: { video: source.videoUrl, audio: source.audioUrls[job.options.audio] },
+					urls,
 					file,
 					key: `${quality.id}/${job.options.audio}`,
 					durationSeconds: streams.durationSeconds,
@@ -205,8 +204,8 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 					onProgress
 				});
 			} else {
-				const url = source.urls[job.options.audio];
-				if (!url) throw new AppError('Diese Tonspur gibt es in dieser Qualität nicht.');
+				const url = stream.urls[job.options.audio];
+				if (!url) throw missing();
 				await downloadRanged(url, part, { connections, signal, onProgress, fetchImpl });
 			}
 			signal.throwIfAborted();

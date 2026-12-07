@@ -1,9 +1,9 @@
 /** Includes the cases of the reference tool's `tests/test_zdf.py` that apply here. */
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { ZdfClient, type Fetch } from '../src/lib/server/zdf/client.ts';
-import { parseMasterPlaylist, parseMediaPlaylist } from '../src/lib/server/zdf/hls.ts';
-import { episodeInfo, mapItem } from '../src/lib/server/zdf/mappers.ts';
+import { ZdfClient, type Fetch } from '../src/lib/server/sources/zdf/client.ts';
+import { parseMasterPlaylist, parseMediaPlaylist } from '../src/lib/server/hls.ts';
+import { episodeInfo, mapItem } from '../src/lib/server/sources/zdf/mappers.ts';
 import {
 	BRAND,
 	PTMD_TEMPLATE,
@@ -13,17 +13,17 @@ import {
 	TARGET,
 	type RawDocument,
 	type RawPtmd
-} from '../src/lib/server/zdf/raw-types.ts';
-import { search, searchPath } from '../src/lib/server/zdf/search.ts';
+} from '../src/lib/server/sources/zdf/raw-types.ts';
+import { search, searchPath } from '../src/lib/server/sources/zdf/search.ts';
 import {
 	buildSeries,
 	findSeasonNumbers,
 	findVideoUrls,
 	pageDescription
-} from '../src/lib/server/zdf/series.ts';
-import { buildStreams, listQualityUrls, ptmdUrl } from '../src/lib/server/zdf/streams.ts';
-import { extractApiToken } from '../src/lib/server/zdf/token.ts';
-import type { SearchQuery } from '../src/lib/shared/types.ts';
+} from '../src/lib/server/sources/zdf/series.ts';
+import { buildStreams, listQualityUrls, ptmdUrl } from '../src/lib/server/sources/zdf/streams.ts';
+import { extractApiToken } from '../src/lib/server/sources/zdf/token.ts';
+import type { SearchTerms } from '../src/lib/shared/types.ts';
 
 const fixture = (name: string) => readFile(new URL(`fixtures/${name}`, import.meta.url), 'utf8');
 
@@ -152,9 +152,9 @@ describe('streams', () => {
 		const best = streams.qualities[0];
 		expect(best?.id).toBe('1080p50');
 		expect(best?.sizeBytes).toBeGreaterThan(100e6);
-		expect(best?.source.kind).toBe('hls');
-		if (best?.source.kind === 'hls') {
-			expect(best.source.audioUrls.main).not.toBe(best.source.audioUrls.ad);
+		expect(best?.stream.kind).toBe('hls');
+		if (best?.stream.kind === 'hls') {
+			expect(best.stream.tracks.main?.audio).not.toBe(best.stream.tracks.ad?.audio);
 		}
 		expect(streams.qualities.some((entry) => entry.kind === 'file')).toBe(true);
 		// Every label appears once, although the playlist repeats resolutions
@@ -226,17 +226,16 @@ describe('mapping', () => {
 });
 
 describe('search', () => {
-	const query: SearchQuery = {
+	const query: SearchTerms = {
 		q: 'bond',
 		type: 'all',
 		audioDescription: false,
 		subtitles: false,
-		sort: 'relevance',
-		page: 1
+		sort: 'relevance'
 	};
 
 	it('passes the filters to ZDF', () => {
-		const path = searchPath({ ...query, type: 'series', audioDescription: true, sort: 'date' });
+		const path = searchPath({ ...query, type: 'series', audioDescription: true, sort: 'date' }, 1);
 		expect(path).toContain('contentTypes=brand&attrs=AD&sortBy=date&sortOrder=desc');
 	});
 
@@ -244,22 +243,31 @@ describe('search', () => {
 
 	it('hides the landing pages of films and reads on until there are results', async () => {
 		const { client } = fakeZdf({
-			[searchPath(query)]: { totalResultsCount: 30, next: 'x', [RESULTS]: [landingPage] },
-			[searchPath({ ...query, page: 2 })]: {
+			[searchPath(query, 1)]: { totalResultsCount: 30, next: 'x', [RESULTS]: [landingPage] },
+			[searchPath(query, 2)]: {
 				totalResultsCount: 30,
 				[RESULTS]: [{ [TARGET]: episodeDocument('folge-1', 1, 1) }]
 			}
 		});
-		const result = await search(client, query);
-		expect(result.items.map((entry) => entry.id)).toEqual(['folge-1']);
+		const result = await search(client, query, 1);
+		expect(result.items.map((entry) => entry.id)).toEqual(['zdf:folge-1']);
 		expect(result.nextPage).toBeNull();
+	});
+
+	it('leaves ARD titles to the ARD source', async () => {
+		const { client } = fakeZdf({
+			'/search/documents': {
+				[RESULTS]: [{ [TARGET]: episodeDocument('page-video-ard-tatort-100', 1, 1) }]
+			}
+		});
+		await expect(search(client, query, 1)).resolves.toMatchObject({ items: [] });
 	});
 
 	it('stops reading after a few pages', async () => {
 		const { client, requests } = fakeZdf({
 			'/search/documents': { totalResultsCount: 500, next: 'x', [RESULTS]: [landingPage] }
 		});
-		await expect(search(client, query)).resolves.toMatchObject({ items: [], nextPage: 5 });
+		await expect(search(client, query, 1)).resolves.toMatchObject({ items: [], nextPage: 5 });
 		expect(requests.filter(({ url }) => url.pathname === '/search/documents')).toHaveLength(4);
 	});
 });
@@ -310,8 +318,10 @@ describe('series', () => {
 		expect(
 			detail?.seasons.map((season) => [season.number, season.episodes.map((e) => e.id)])
 		).toEqual([
-			[1, ['a', 'b']],
-			[2, ['d']]
+			[1, ['zdf:a', 'zdf:b']],
+			[2, ['zdf:d']]
 		]);
+		expect(detail?.series.id).toBe('zdf:serie-100');
+		expect(detail?.seasons[0]?.episodes[0]?.seriesId).toBe('zdf:serie-100');
 	});
 });

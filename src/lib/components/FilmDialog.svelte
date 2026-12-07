@@ -12,7 +12,7 @@
 	/** The parent recreates this component for every item, so the form starts from the props */
 	let { item, onclose }: { item: MediaItem; onclose: () => void } = $props();
 
-	/** What ZDF usually offers, so the loaded cards take the same room */
+	/** What the sites usually offer, so the loaded cards take the same room */
 	const PLACEHOLDERS = 9;
 
 	// svelte-ignore state_referenced_locally

@@ -1,8 +1,15 @@
 <script lang="ts">
 	import { formatDuration } from '#lib/shared/format.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
+	import SourceLogo from './SourceLogo.svelte';
 
-	let { item, showDuration = false }: { item: MediaItem; showDuration?: boolean } = $props();
+	interface Props {
+		item: MediaItem;
+		showDuration?: boolean;
+		showSource?: boolean;
+	}
+
+	let { item, showDuration = false, showSource = false }: Props = $props();
 
 	let failedUrl = $state<string | null>(null);
 </script>
@@ -16,6 +23,9 @@
 			decoding="async"
 			onerror={() => (failedUrl = item.imageUrl)}
 		/>
+	{/if}
+	{#if showSource}
+		<span class="source"><SourceLogo source={item.source} size={14} /></span>
 	{/if}
 	{#if showDuration && item.durationSeconds !== null}
 		<span class="duration num">{formatDuration(item.durationSeconds)}</span>
@@ -35,6 +45,12 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+	.source {
+		position: absolute;
+		top: 4px;
+		left: 4px;
+		display: flex;
 	}
 	.duration {
 		position: absolute;

@@ -26,7 +26,7 @@
 	const initialScope = scope;
 
 	/**
-	 * Typical average bit rates of ZDF's streams in bits per second. Real sizes are only
+	 * Typical average bit rates of the sites' streams in bits per second. Real sizes are only
 	 * known per episode, so the dialog calls its numbers estimates.
 	 */
 	const BIT_RATES = { best: 5_300_000, '1080p': 5_300_000, '720p': 2_600_000, '360p': 560_000 };

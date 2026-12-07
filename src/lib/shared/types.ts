@@ -1,10 +1,15 @@
 /** Types shared between server and browser. Everything here is plain JSON. */
 
+import type { SourceId } from './sources.ts';
+
 export type MediaType = 'series' | 'film' | 'episode' | 'clip';
 
 export interface MediaItem {
-	/** ZDF document id, e.g. "neuanfaenge-110" */
+	/** Source and the site's own id, e.g. "zdf:neuanfaenge-110" */
 	id: string;
+	source: SourceId;
+	/** The title's page on the site it comes from */
+	pageUrl: string | null;
 	type: MediaType;
 	title: string;
 	description: string;
@@ -29,24 +34,37 @@ export interface MediaItem {
 export type SearchType = 'all' | 'series' | 'video' | 'clip';
 export type SearchSort = 'relevance' | 'date';
 
-export interface SearchQuery {
+export interface SearchTerms {
 	q: string;
 	type: SearchType;
 	audioDescription: boolean;
 	subtitles: boolean;
 	sort: SearchSort;
-	page: number;
+}
+
+/** The page each source continues with, as that source numbers them */
+export type SearchCursor = Partial<Record<SourceId, number>>;
+
+export interface SearchQuery extends SearchTerms {
+	sources: SourceId[];
+	/** Null for the first page */
+	cursor: SearchCursor | null;
 }
 
 export interface SearchResult {
 	items: MediaItem[];
-	/** Number of hits ZDF reports, including entries without a video */
+	/** Number of hits the sources report, including entries without a video */
 	total: number;
-	nextPage: number | null;
+	/** Null when no source has more */
+	next: SearchCursor | null;
+	/** Sources that were not asked because they cannot answer this search */
+	skipped: { source: SourceId; reason: string }[];
+	/** Sources that could not be reached */
+	failed: { source: SourceId; message: string }[];
 }
 
 export interface Season {
-	/** null groups episodes ZDF publishes without season numbers */
+	/** null groups episodes published without season numbers */
 	number: number | null;
 	episodes: MediaItem[];
 }
@@ -61,10 +79,10 @@ export type ItemDetail = { kind: 'video'; item: MediaItem } | ({ kind: 'series' 
 export type AudioTrack = 'main' | 'ad';
 
 export interface QualityOption {
-	/** "1080p50" for adaptive streams, "veryhigh" for direct files */
+	/** "1080p50" for adaptive streams, "veryhigh" or "mp4-720p" for direct files */
 	id: string;
 	kind: 'hls' | 'file';
-	/** Known for adaptive streams only */
+	/** Null where a direct file only has a vague name */
 	height: number | null;
 	sizeBytes: number | null;
 }

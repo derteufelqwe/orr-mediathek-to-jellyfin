@@ -6,14 +6,16 @@ import type { NewJob } from '../src/lib/server/download/queue.ts';
 import type { MediaItem } from '../src/lib/shared/types.ts';
 
 export const item = (overrides: Partial<MediaItem> = {}): MediaItem => ({
-	id: 'folge-100',
+	id: 'zdf:folge-100',
+	source: 'zdf',
+	pageUrl: null,
 	type: 'episode',
 	title: 'Herzschmerzen',
 	description: 'Beschreibung',
 	imageUrl: null,
 	posterUrl: null,
 	channel: 'ZDF',
-	seriesId: 'serie-100',
+	seriesId: 'zdf:serie-100',
 	seriesTitle: 'Der Bergdoktor',
 	season: 2,
 	episode: 3,

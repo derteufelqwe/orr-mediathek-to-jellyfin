@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import type { MediaItem } from '#lib/shared/types.ts';
 	import Icon from './Icon.svelte';
+	import SourceLogo from './SourceLogo.svelte';
 	import Thumbnail from './Thumbnail.svelte';
 
 	interface Props {
@@ -33,7 +34,10 @@
 			{#if item}<div class="image"><Thumbnail {item} /></div>{/if}
 			<div class="heading">
 				<h2 id={titleId}>{title}</h2>
-				<div class="meta num">{@render meta?.()}</div>
+				<div class="meta num">
+					{#if item}<SourceLogo source={item.source} size={12} />{/if}
+					{@render meta?.()}
+				</div>
 			</div>
 			<button
 				type="button"

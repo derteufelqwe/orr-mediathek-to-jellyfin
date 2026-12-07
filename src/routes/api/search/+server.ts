@@ -7,6 +7,6 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = ({ url }) =>
 	respond(async (): Promise<SearchResult> => {
 		const query = searchQuery(url.searchParams);
-		if (!query.q) return { items: [], total: 0, nextPage: null };
+		if (!query.q) return { items: [], total: 0, next: null, skipped: [], failed: [] };
 		return (await getApp()).catalog.search(query);
 	});

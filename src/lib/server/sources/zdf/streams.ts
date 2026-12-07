@@ -1,27 +1,13 @@
 /** Port of the reference tool's stream resolution (PTMD documents and quality options). */
-import { compareQuality } from '../../shared/quality.ts';
-import type { AudioTrack, QualityOption } from '../../shared/types.ts';
-import { AppError } from '../errors.ts';
+import { compareQuality } from '../../../shared/quality.ts';
+import type { AudioTrack } from '../../../shared/types.ts';
+import { AppError } from '../../errors.ts';
+import { parseMasterPlaylist, type HlsMaster } from '../../hls.ts';
+import { availableTracks, type ResolvedQuality, type ResolvedStreams } from '../source.ts';
 import { API_ORIGIN, type ZdfClient } from './client.ts';
-import { parseMasterPlaylist, type HlsMaster } from './hls.ts';
 import { PTMD_TEMPLATE, TARGET, type RawDocument, type RawPtmd } from './raw-types.ts';
 
 const PLAYER_ID = 'ngplayer_2_4';
-
-type AudioUrls = Partial<Record<AudioTrack, string>>;
-
-export type StreamSource =
-	| { kind: 'hls'; videoUrl: string; audioUrls: AudioUrls }
-	| { kind: 'file'; urls: AudioUrls; extension: '.mp4' | '.webm' };
-
-export type ResolvedQuality = QualityOption & { source: StreamSource };
-
-export interface ResolvedStreams {
-	qualities: ResolvedQuality[];
-	audioTracks: AudioTrack[];
-	captionsUrl: string | null;
-	durationSeconds: number | null;
-}
 
 export function ptmdUrl(document: RawDocument): string {
 	const video = document.mainVideoContent?.[TARGET];
@@ -94,10 +80,12 @@ export function buildStreams(ptmd: RawPtmd, master: HlsMaster | null): ResolvedS
 		sizeBytes: durationSeconds
 			? Math.round((variant.averageBandwidth / 8) * durationSeconds)
 			: null,
-		source: {
+		stream: {
 			kind: 'hls',
-			videoUrl: variant.url,
-			audioUrls: { main: mainRendition?.url, ad: adRendition?.url }
+			tracks: {
+				main: { video: variant.url, audio: mainRendition?.url },
+				ad: adRendition ? { video: variant.url, audio: adRendition.url } : undefined
+			}
 		}
 	}));
 
@@ -110,7 +98,7 @@ export function buildStreams(ptmd: RawPtmd, master: HlsMaster | null): ResolvedS
 				kind: 'file',
 				height: null,
 				sizeBytes: null,
-				source: {
+				stream: {
 					kind: 'file',
 					urls: { main: candidate.url, ad: ad && !isPlaylist(ad) ? ad : undefined },
 					extension: fileExtension(candidate.url)
@@ -119,14 +107,11 @@ export function buildStreams(ptmd: RawPtmd, master: HlsMaster | null): ResolvedS
 		});
 
 	const qualities = [...adaptive, ...files].sort(compareQuality);
-	const hasAd = qualities.some(({ source }) =>
-		source.kind === 'hls' ? source.audioUrls.ad : source.urls.ad
-	);
 	const captions = ptmd.captions?.find((entry) => entry.format === 'webvtt' && entry.uri);
 
 	return {
 		qualities,
-		audioTracks: hasAd ? ['main', 'ad'] : ['main'],
+		audioTracks: availableTracks(qualities),
 		captionsUrl: captions?.uri?.startsWith('https://') ? captions.uri : null,
 		durationSeconds
 	};

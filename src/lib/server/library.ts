@@ -1,6 +1,7 @@
 /** Remembers what this app downloaded and whether those files still exist. */
 import { existsSync } from 'node:fs';
 import { JsonStore } from './download/store.ts';
+import { upgradeId } from './migrate.ts';
 import { resolveInside } from './paths.ts';
 
 const CACHE_MS = 5000;
@@ -17,7 +18,8 @@ export class Library {
 	}
 
 	async load(): Promise<void> {
-		this.#files = (await this.#store.load()) ?? {};
+		const saved = Object.entries((await this.#store.load()) ?? {});
+		this.#files = Object.fromEntries(saved.map(([id, target]) => [upgradeId(id), target]));
 		this.#cache = null;
 	}
 

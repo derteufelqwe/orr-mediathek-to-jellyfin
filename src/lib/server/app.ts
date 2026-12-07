@@ -14,6 +14,7 @@ import {
 	SHOWS_FOLDER
 } from '$app/env/private';
 import type { LibraryFolders } from '../shared/types.ts';
+import { Catalog } from './catalog.ts';
 import { distinctFolders, required } from './config.ts';
 import { resolveFfmpeg } from './download/ffmpeg-binary.ts';
 import { DownloadQueue, type QueueState } from './download/queue.ts';
@@ -21,8 +22,8 @@ import { createRunner } from './download/runner.ts';
 import { JsonStore } from './download/store.ts';
 import { Jellyfin } from './jellyfin.ts';
 import { Library } from './library.ts';
-import { Catalog } from './zdf/catalog.ts';
-import { ZdfClient } from './zdf/client.ts';
+import { ArdSource } from './sources/ard/index.ts';
+import { ZdfSource } from './sources/zdf/index.ts';
 
 export interface App {
 	catalog: Catalog;
@@ -43,7 +44,7 @@ async function createApp(): Promise<App> {
 	await mkdir(downloadDir, { recursive: true });
 	await mkdir(dataDir, { recursive: true });
 
-	const catalog = new Catalog(new ZdfClient());
+	const catalog = new Catalog([new ZdfSource(), new ArdSource()]);
 	const library = new Library(path.join(dataDir, 'library.json'), downloadDir);
 	await library.load();
 	const jellyfin = new Jellyfin(JELLYFIN_URL, JELLYFIN_API_KEY);

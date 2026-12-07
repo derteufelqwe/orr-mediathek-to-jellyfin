@@ -1,5 +1,5 @@
 /** Port of `extract_api_token` from the reference tool, plus caching. */
-import { AppError } from '../errors.ts';
+import { AppError } from '../../errors.ts';
 
 const PATTERNS = [
 	// Current Next.js payload, where the quotes are escaped inside the RSC stream

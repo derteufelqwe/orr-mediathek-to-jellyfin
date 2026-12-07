@@ -11,7 +11,7 @@ import {
 	segmentDirectory,
 	type SegmentOptions
 } from '../src/lib/server/download/segments.ts';
-import type { ResolvedStreams } from '../src/lib/server/zdf/streams.ts';
+import type { ResolvedStreams } from '../src/lib/server/sources/source.ts';
 import type { Job } from '../src/lib/shared/types.ts';
 import { newJob, temporaryDirectories } from './helpers.ts';
 
@@ -209,7 +209,7 @@ describe('adaptive download', () => {
 					kind: 'hls',
 					height: 1080,
 					sizeBytes: null,
-					source: { kind: 'hls', videoUrl: URLS.video, audioUrls: { main: URLS.audio } }
+					stream: { kind: 'hls', tracks: { main: URLS } }
 				}
 			]
 		};

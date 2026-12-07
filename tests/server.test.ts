@@ -18,7 +18,7 @@ import { item } from './helpers.ts';
 
 const single: SingleDownloadRequest = {
 	kind: 'single',
-	itemId: 'folge-100',
+	itemId: 'zdf:folge-100',
 	fileName: 'Datei',
 	folder: 'movies',
 	options: { quality: 'best', audio: 'main', subtitles: true, writeNfo: true },
@@ -58,6 +58,10 @@ describe('request validation', () => {
 		null,
 		{ ...single, kind: 'other' },
 		{ ...single, itemId: '../x' },
+		{ ...single, itemId: 'folge-100' },
+		{ ...single, itemId: 'zdf:../x' },
+		{ ...single, itemId: 'ard:abc/def-123456' },
+		{ ...single, itemId: 'arte:folge-100' },
 		{ ...single, folder: '..' },
 		{ ...single, options: { ...single.options, audio: 'en' } },
 		{ ...single, metadata: { ...single.metadata, year: '2026' } }
@@ -70,9 +74,23 @@ describe('request validation', () => {
 			q: 'bond',
 			type: 'all',
 			audioDescription: true,
-			page: 1
+			sources: ['zdf', 'ard'],
+			cursor: null
 		});
-		expect(() => searchQuery(new URLSearchParams('page=0'))).toThrow();
+		expect(searchQuery(new URLSearchParams('src=ard&cursor=ard:2,zdf:3'))).toMatchObject({
+			sources: ['ard'],
+			cursor: { ard: 2, zdf: 3 }
+		});
+		for (const bad of [
+			'src=',
+			'src=arte',
+			'cursor=zdf',
+			'cursor=zdf:-1',
+			'cursor=zdf:501',
+			'cursor=x:1'
+		]) {
+			expect(() => searchQuery(new URLSearchParams(bad)), bad).toThrow('Ungültige Anfrage');
+		}
 	});
 
 	it('keeps paths inside the download directory', () => {
@@ -93,7 +111,7 @@ describe('queueing', () => {
 			catalog: {
 				video: async () => item(),
 				series: async () => ({
-					series: item({ id: 'serie-100', type: 'series', description: 'Über die Serie' }),
+					series: item({ id: 'zdf:serie-100', type: 'series', description: 'Über die Serie' }),
 					seasons: [{ number: 2, episodes }]
 				})
 			},
@@ -117,7 +135,7 @@ describe('queueing', () => {
 		const { value, add } = services();
 		const request: SeriesDownloadRequest = {
 			kind: 'series',
-			seriesId: 'serie-100',
+			seriesId: 'zdf:serie-100',
 			episodeIds: ['a', 'b', 'not-part-of-it'],
 			label: 'Staffel 2',
 			naming: {

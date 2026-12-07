@@ -47,7 +47,7 @@ export function ffmpegArguments(
 		options.audio ? '1:a:0' : '0:a:0?',
 		'-c',
 		'copy',
-		// ZDF's playlists carry no language tag, and every track here is German
+		// Not every playlist carries a language tag, and the tracks offered here are German
 		'-metadata:s:a:0',
 		'language=deu',
 		'-movflags',

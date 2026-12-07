@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { titleParams } from '#lib/shared/sources.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { dialogs } from '#lib/client/dialogs.svelte.ts';
 	import { seasonLabel } from '#lib/client/labels.ts';
@@ -76,7 +77,7 @@
 
 	<ul>
 		{#each episodes as episode (episode.id)}
-			{@const href = resolve('/titel/[id]', { id: episode.id })}
+			{@const href = resolve('/titel/[source=source]/[id]', titleParams(episode.id))}
 			<li>
 				<input
 					type="checkbox"

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { titleParams } from '#lib/shared/sources.ts';
 	import { itemSubtitle, qualityLabel } from '#lib/client/labels.ts';
 	import { formatBytes } from '#lib/shared/format.ts';
 	import type { Job } from '#lib/shared/types.ts';
@@ -19,9 +20,9 @@
 </script>
 
 <div class="job">
-	<div class="image"><Thumbnail item={job.item} /></div>
+	<div class="image"><Thumbnail item={job.item} showSource /></div>
 	<div class="text">
-		<a href={resolve('/titel/[id]', { id: job.item.id })}>
+		<a href={resolve('/titel/[source=source]/[id]', titleParams(job.item.id))}>
 			<span class="title">{job.item.title}</span>
 			<span class="sub">{itemSubtitle(job.item)}</span>
 		</a>

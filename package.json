@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"packageManager": "pnpm@12.14.0",
-	"description": "Search the ZDF Mediathek and download into a Jellyfin library",
+	"description": "Search the ZDF and ARD Mediathek and download into a Jellyfin library",
 	"engines": {
 		"node": ">=24"
 	},

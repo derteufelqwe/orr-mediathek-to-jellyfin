@@ -5,8 +5,9 @@
 	import ResultGrid from '#lib/components/ResultGrid.svelte';
 	import ResultList from '#lib/components/ResultList.svelte';
 	import SearchBar from '#lib/components/SearchBar.svelte';
+	import { SOURCES } from '#lib/shared/sources.ts';
 
-	const EXAMPLES = ['Der Bergdoktor', 'James Bond', 'heute-show', 'Terra X', 'SOKO Leipzig'];
+	const EXAMPLES = ['Der Bergdoktor', 'Tatort', 'heute-show', 'Babylon Berlin', 'Terra X'];
 
 	const visible = $derived(
 		search.missingOnly ? search.items.filter((item) => queue.canDownload(item)) : search.items
@@ -39,8 +40,8 @@
 						{#if search.loading}
 							Suche läuft…
 						{:else if search.answered && !search.error}
-							<!-- ZDF's total includes entries this app hides, so it is only an estimate -->
-							{search.nextPage ? `ca. ${search.total} Treffer` : `${search.items.length} Treffer`}
+							<!-- The sites count entries this app hides, so their total is only an estimate -->
+							{search.next ? `ca. ${search.total} Treffer` : `${search.items.length} Treffer`}
 							{#if hidden}({hidden} ausgeblendet){/if}
 						{/if}
 					</p>
@@ -64,6 +65,15 @@
 					</span>
 				</div>
 
+				{#if !search.loading && !search.error}
+					{#each search.skipped as { source, reason } (source)}
+						<p class="muted">{SOURCES[source].shortName} nicht durchsucht: {reason}</p>
+					{/each}
+					{#each search.failed as { source, message } (source)}
+						<p class="warning" role="alert">{message}</p>
+					{/each}
+				{/if}
+
 				{#if search.error}
 					<div class="empty">
 						<p class="warning">{search.error}</p>
@@ -73,7 +83,7 @@
 					</div>
 				{:else if search.answered && !search.loading && !visible.length}
 					<div class="empty">
-						{search.nextPage
+						{search.next
 							? 'Bisher nichts Passendes. „Mehr laden“ sucht weiter.'
 							: 'Keine Treffer. Entferne einen Filter oder suche nach einem kürzeren Begriff.'}
 					</div>
@@ -85,7 +95,7 @@
 					<ResultList items={visible} />
 				{/if}
 
-				{#if search.nextPage}
+				{#if search.next}
 					<button
 						type="button"
 						class="btn more"

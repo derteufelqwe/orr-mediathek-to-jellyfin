@@ -4,4 +4,6 @@ import { respond } from '#lib/server/respond.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = ({ params }) =>
-	respond(async () => (await getApp()).catalog.streamOptions(itemId(params.id)));
+	respond(async () =>
+		(await getApp()).catalog.streamOptions(itemId(`${params.source}:${params.id}`))
+	);

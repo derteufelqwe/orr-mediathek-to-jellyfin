@@ -6,6 +6,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import TitleHero from '#lib/components/TitleHero.svelte';
 	import { count, formatDate, formatDuration } from '#lib/shared/format.ts';
+	import { SOURCES } from '#lib/shared/sources.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
 
 	let { data } = $props();
@@ -15,7 +16,7 @@
 	const seasons = $derived(detail.kind === 'series' ? detail.seasons : []);
 
 	const episodeCount = $derived(seasons.reduce((sum, entry) => sum + entry.episodes.length, 0));
-	/** Seasons ZDF numbers; the rest are episodes without one */
+	/** Numbered seasons; the rest are episodes without a number */
 	const seasonCount = $derived(seasons.filter((entry) => entry.number !== null).length);
 
 	function rows(video: MediaItem): [string, string][] {
@@ -76,6 +77,16 @@
 					<dt>{label}</dt>
 					<dd>{value}</dd>
 				{/each}
+				<dt>Quelle</dt>
+				<dd>
+					{#if item.pageUrl}
+						<a class="origin" href={item.pageUrl} target="_blank" rel="external noreferrer">
+							{SOURCES[item.source].name}
+						</a>
+					{:else}
+						{SOURCES[item.source].name}
+					{/if}
+				</dd>
 			</dl>
 		</section>
 	{:else if episodeCount}
@@ -104,5 +115,9 @@
 	dd {
 		margin: 0;
 		overflow-wrap: anywhere;
+	}
+	.origin {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 </style>

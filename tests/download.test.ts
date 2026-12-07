@@ -14,7 +14,7 @@ import {
 } from '../src/lib/server/download/ranged.ts';
 import { createRunner } from '../src/lib/server/download/runner.ts';
 import { vttToSrt } from '../src/lib/server/download/subtitles.ts';
-import type { ResolvedStreams } from '../src/lib/server/zdf/streams.ts';
+import type { ResolvedStreams } from '../src/lib/server/sources/source.ts';
 import type { Job } from '../src/lib/shared/types.ts';
 import { item, newJob, temporaryDirectories } from './helpers.ts';
 
@@ -170,7 +170,7 @@ describe('runner', () => {
 					kind: 'file',
 					height: null,
 					sizeBytes: null,
-					source: { kind: 'file', urls: { main: url }, extension: '.mp4' }
+					stream: { kind: 'file', urls: { main: url }, extension: '.mp4' }
 				}
 			]
 		};
