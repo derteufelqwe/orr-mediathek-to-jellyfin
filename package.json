@@ -2,6 +2,7 @@
 	"name": "mediathek-loader",
 	"version": "0.1.0",
 	"private": true,
+	"license": "MIT",
 	"type": "module",
 	"packageManager": "pnpm@12.14.0",
 	"description": "Search the ZDF, ARD and ARTE Mediathek and download into a Jellyfin library",
