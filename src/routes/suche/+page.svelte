@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import { search } from '#lib/client/search.svelte.ts';
 	import ErrorRetry from '#lib/components/ErrorRetry.svelte';
 	import FilterSidebar from '#lib/components/FilterSidebar.svelte';
@@ -12,7 +12,7 @@
 
 	const result = $derived(search.result);
 	const visible = $derived(
-		search.missingOnly ? result.items.filter((item) => queue.canDownload(item)) : result.items
+		search.missingOnly ? result.items.filter((item) => pipeline.canDownload(item)) : result.items
 	);
 	const hidden = $derived(result.items.length - visible.length);
 
@@ -21,6 +21,8 @@
 		search.changed();
 	}
 </script>
+
+<svelte:head><title>Mediathek · Mediathek-Loader</title></svelte:head>
 
 <div class="page">
 	<SearchBar />

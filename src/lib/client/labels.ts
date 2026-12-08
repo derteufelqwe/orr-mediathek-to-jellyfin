@@ -47,6 +47,47 @@ export const qualityLabel = (id: string): string => {
 	return FILE_QUALITY_LABELS[id] ?? id;
 };
 
-/** What a job got, or what it asks for while it has nothing yet */
-export const jobQuality = (job: Job): string =>
-	qualityLabel(job.resolvedQuality ?? job.options.quality);
+const CODEC_LABELS: Record<string, string> = {
+	h264: 'H.264',
+	hevc: 'H.265',
+	av1: 'AV1',
+	vp9: 'VP9',
+	mpeg2video: 'MPEG-2'
+};
+
+export const codecLabel = (codec: string): string => CODEC_LABELS[codec] ?? codec.toUpperCase();
+
+/** What a job got or asks for, and what processing does to it */
+export function jobQuality(job: Job): string {
+	const { source, videoCodec, transcoded } = job;
+	const quality =
+		source.kind === 'mediathek'
+			? qualityLabel(job.resolvedQuality ?? source.options.quality)
+			: null;
+	const codec = videoCodec && codecLabel(videoCodec);
+	const conversion = codec && transcoded ? `${codec} → H.265` : codec;
+	return [quality, conversion].filter(Boolean).join(', ') || 'Upload';
+}
+
+/** The line under a job's title */
+export function jobSubtitle({ source, series }: Job): string {
+	if (source.kind === 'mediathek') return itemSubtitle(source.item);
+	return series ? `Upload, ${series.title}` : 'Upload, Film';
+}
+
+/** What an active or paused job is doing */
+export function activityLabel({ stage, waiting, transcoded }: Job): string {
+	if (stage === 'download') return 'Wird geladen';
+	if (stage === 'upload') return waiting ? 'Wartet auf Browser' : 'Wird hochgeladen';
+	if (waiting) return 'Wartet auf Transcoder';
+	if (transcoded === null) return 'Wird geprüft';
+	return transcoded ? 'Wird transcodiert' : 'Wird kopiert';
+}
+
+/** The stations of a job, in order */
+export function stageSteps({ source, transcoded }: Job): string[] {
+	const first = source.kind === 'upload' ? 'Upload' : 'Download';
+	let second = 'Verarbeiten';
+	if (transcoded !== null) second = transcoded ? 'Transcodieren' : 'Kopieren';
+	return [first, second, 'Fertig'];
+}

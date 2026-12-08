@@ -13,3 +13,4 @@ dev
 tests
 Dockerfile
 docker-compose.yml
+/staging

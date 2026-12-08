@@ -13,11 +13,14 @@ services:
       CLIPS_FOLDER: ${CLIPS_FOLDER:-clips}
       JELLYFIN_URL: ${JELLYFIN_URL:-}
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
-      MAX_PARALLEL_DOWNLOADS: ${MAX_PARALLEL_DOWNLOADS:-2}
+      PIPELINE_PARALLEL_LIMIT: ${PIPELINE_PARALLEL_LIMIT:-2}
       DOWNLOAD_CONNECTIONS: ${DOWNLOAD_CONNECTIONS:-4}
     volumes:
       - ${MEDIA_DIR:-./downloads}:/media
       - data:/data
+      # Fast disk for videos on their way into the library
+      - ${STAGING_HOST_DIR:-staging}:/staging
 
 volumes:
   data:
+  staging:

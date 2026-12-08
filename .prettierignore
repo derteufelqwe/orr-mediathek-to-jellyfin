@@ -7,3 +7,4 @@ dev/media/
 .ffmpeg/
 pnpm-lock.yaml
 tests/fixtures/
+/staging/

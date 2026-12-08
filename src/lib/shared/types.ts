@@ -170,33 +170,77 @@ export interface JobSeries {
 	posterUrl: string | null;
 }
 
-/** What is to be downloaded and how; the queue adds the rest of a `Job`. */
+export interface MediathekSource {
+	kind: 'mediathek';
+	item: MediaItem;
+	options: DownloadOptions;
+}
+
+export interface UploadSource {
+	kind: 'upload';
+	originalName: string;
+	size: number;
+}
+
+/** What goes through the pipeline and how; the pipeline adds the rest of a `Job`. */
 export interface JobSpec {
 	batchId: string | null;
-	item: MediaItem;
-	/** Path relative to the download directory, with forward slashes */
+	source: MediathekSource | UploadSource;
+	/** Path relative to the library, with forward slashes */
 	target: string;
-	options: DownloadOptions;
 	metadata: Metadata;
 	/** Null for videos that are not filed under a series */
 	series: JobSeries | null;
 	overwrite: boolean;
 }
 
+/**
+ * A video is first brought to the staging directory (download or upload), then processed:
+ * transcoded or copied into the library.
+ */
+export type JobStage = 'download' | 'upload' | 'process';
+
 export interface Job extends JobSpec {
 	id: string;
 	state: JobState;
-	/** 0 to 1 */
+	stage: JobStage;
+	/** An active job that waits for the browser to send, or for the transcoder to be free */
+	waiting: boolean;
+	/** 0 to 1, of the current stage */
 	progress: number;
+	/** Bytes moved or written by the current stage; the size of the video once done */
 	downloadedBytes: number;
 	totalBytes: number | null;
 	bytesPerSecond: number;
 	resolvedQuality: string | null;
 	/** True once the running download can be paused without starting over */
 	resumable: boolean;
+	/** Of the video before processing, as ffprobe names it */
+	videoCodec: string | null;
+	/** Whether the video is converted to H.265; null until that is known */
+	transcoded: boolean | null;
+	/** Subtitles to save next to the video once it is in the library */
+	captionsUrl: string | null;
 	error: string | null;
 	warning: string | null;
 }
+
+export type MediathekJob = Job & { source: MediathekSource };
+
+export interface UploadFile {
+	name: string;
+	size: number;
+}
+
+export interface UploadEpisode extends UploadFile {
+	episode: number;
+	/** May be empty */
+	title: string;
+}
+
+export type UploadRequest =
+	| { kind: 'film'; title: string; year: number | null; file: UploadFile }
+	| { kind: 'series'; seriesTitle: string; season: number; episodes: UploadEpisode[] };
 
 export interface Batch {
 	id: string;
@@ -214,6 +258,9 @@ export interface ServerStatus {
 	jellyfin: { configured: boolean; connected: boolean };
 	downloadDir: string;
 	folders: LibraryFolders;
+	/** Of the library */
 	freeBytes: number | null;
 	totalBytes: number | null;
+	/** Of the staging directory */
+	staging: { freeBytes: number | null; totalBytes: number | null };
 }

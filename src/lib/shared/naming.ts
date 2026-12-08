@@ -3,7 +3,13 @@
  * previews and the server uses the same ones to create jobs, so both always agree.
  */
 import { splitItemKey } from './sources.ts';
-import type { LibraryFolder, LibraryFolders, MediaItem, SeriesNaming } from './types.ts';
+import type {
+	LibraryFolder,
+	LibraryFolders,
+	MediaItem,
+	SeriesNaming,
+	UploadRequest
+} from './types.ts';
 
 export const DEFAULT_FOLDERS: LibraryFolders = { movies: 'movies', shows: 'shows', clips: 'clips' };
 export const DEFAULT_PATTERN = '{Serie} - S{Staffel}E{Folge} - {Titel}';
@@ -151,4 +157,78 @@ function seriesProblem(naming: SeriesNaming, selected: PlannedEpisode[]): string
 	}
 	const invalid = selected.find((row) => nameProblem(row.file.split('/').at(-1) ?? ''));
 	return invalid ? `Ungültiger Dateiname: ${invalid.file}` : null;
+}
+
+/** Video files that may be uploaded */
+export const VIDEO_EXTENSIONS = [
+	'.mp4',
+	'.m4v',
+	'.mov',
+	'.mkv',
+	'.webm',
+	'.avi',
+	'.ts',
+	'.m2ts',
+	'.mts',
+	'.mpg',
+	'.mpeg',
+	'.vob',
+	'.wmv'
+] as const;
+
+/** The extension of a video file in lower case, or null if it is not one. */
+export function videoExtension(fileName: string): string | null {
+	const extension = /\.[^./\\]+$/.exec(fileName)?.[0].toLowerCase();
+	return VIDEO_EXTENSIONS.find((known) => known === extension) ?? null;
+}
+
+export const withoutExtension = (target: string): string => target.replace(/\.[^./]+$/, '');
+
+export const replaceExtension = (target: string, extension: string): string =>
+	`${withoutExtension(target)}${extension}`;
+
+export interface PlannedUpload {
+	file: { name: string; size: number };
+	target: string;
+	/** Of the film or the episode */
+	title: string;
+}
+
+function episodeUploadName(seriesTitle: string, season: number, episode: number, title: string) {
+	const code = `S${pad(season)}E${pad(episode)}`;
+	const name = title.trim() ? `${code} - ${safeName(title)}` : code;
+	return safeName(`${safeName(seriesTitle)} - ${name}`);
+}
+
+/** Where uploaded files go, keeping their extension. Processing may change it later. */
+export function planUpload(request: UploadRequest, folders: LibraryFolders): PlannedUpload[] {
+	if (request.kind === 'film') {
+		const { title, year, file } = request;
+		const name = `${safeName(title)}${year ? ` (${year})` : ''}`;
+		const target = `${folders.movies}/${name}/${name}${videoExtension(file.name) ?? ''}`;
+		return [{ file, target, title: title.trim() }];
+	}
+	const { seriesTitle, season } = request;
+	return request.episodes.map((entry) => {
+		const name = episodeUploadName(seriesTitle, season, entry.episode, entry.title);
+		const folder = `${folders.shows}/${safeName(seriesTitle)}/Season ${pad(season)}`;
+		return {
+			file: { name: entry.name, size: entry.size },
+			target: `${folder}/${name}${videoExtension(entry.name) ?? ''}`,
+			title: entry.title.trim() || `Folge ${entry.episode}`
+		};
+	});
+}
+
+/** What a file name such as "Serie.S02E03.Titel.mkv" says about its episode */
+export function guessEpisode(fileName: string) {
+	const stem = withoutExtension(fileName);
+	const match = /s(\d{1,2})[ ._-]?e(\d{1,3})/i.exec(stem);
+	if (!match) return null;
+	const rest = stem.slice(match.index + match[0].length);
+	return {
+		season: Number(match[1]),
+		episode: Number(match[2]),
+		title: rest.replace(/[._]+/g, ' ').replace(/^[\s-]+|[\s-]+$/g, '')
+	};
 }

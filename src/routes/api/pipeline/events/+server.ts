@@ -4,9 +4,9 @@ import type { RequestHandler } from './$types';
 
 const HEARTBEAT_MS = 20_000;
 
-/** Server-sent events: the whole queue after every change. */
+/** Server-sent events: the whole pipeline after every change. */
 export const GET: RequestHandler = async () => {
-	const { queue } = await getApp();
+	const { pipeline } = await getApp();
 	const encoder = new TextEncoder();
 	let stop = () => {};
 
@@ -20,13 +20,13 @@ export const GET: RequestHandler = async () => {
 				}
 			};
 			const publish = (snapshot: QueueSnapshot) => send(`data: ${JSON.stringify(snapshot)}\n\n`);
-			const unsubscribe = queue.subscribe(publish);
+			const unsubscribe = pipeline.subscribe(publish);
 			const heartbeat = setInterval(() => send(': ping\n\n'), HEARTBEAT_MS);
 			stop = () => {
 				clearInterval(heartbeat);
 				unsubscribe();
 			};
-			publish(queue.snapshot());
+			publish(pipeline.snapshot());
 		},
 		cancel: () => stop()
 	});

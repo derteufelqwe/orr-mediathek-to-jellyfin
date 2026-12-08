@@ -14,7 +14,11 @@ export interface Unit {
 export const isPending = ({ state }: Job): boolean =>
 	state === 'queued' || state === 'active' || state === 'paused';
 
-/** Downloading, or paused half way */
+/** The title a job is shown with */
+export const jobTitle = ({ source, metadata }: Job): string =>
+	source.kind === 'mediathek' ? source.item.title : metadata.title;
+
+/** Working, or paused half way */
 export const isRunning = ({ state }: Job): boolean => state === 'active' || state === 'paused';
 
 export const countState = (jobs: readonly Job[], state: JobState): number =>

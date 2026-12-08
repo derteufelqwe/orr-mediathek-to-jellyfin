@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatTimeLeft } from '../src/lib/shared/format.ts';
 import {
 	DEFAULT_FOLDERS,
 	DEFAULT_PATTERN,
@@ -9,9 +10,10 @@ import {
 	singleTarget
 } from '../src/lib/shared/naming.ts';
 import { selectQuality } from '../src/lib/shared/quality.ts';
+import { rateMeter } from '../src/lib/shared/rate.ts';
 import type { Job, QualityOption, SeriesNaming } from '../src/lib/shared/types.ts';
 import { moveUnit, queueSections, unitKey } from '../src/lib/shared/units.ts';
-import { item, newJob } from './helpers.ts';
+import { activeJob, item, newJob } from './helpers.ts';
 
 const naming: SeriesNaming = {
 	seriesTitle: 'Der Bergdoktor',
@@ -131,20 +133,8 @@ describe('quality selection', () => {
 });
 
 describe('queue units', () => {
-	const job = (id: string, state: Job['state'], batchId: string | null = null): Job => ({
-		...newJob(id),
-		batchId,
-		id,
-		state,
-		progress: 0,
-		downloadedBytes: 0,
-		totalBytes: null,
-		bytesPerSecond: 0,
-		resolvedQuality: null,
-		resumable: false,
-		error: null,
-		warning: null
-	});
+	const job = (id: string, state: Job['state'], batchId: string | null = null): Job =>
+		activeJob(newJob(id, { batchId }), { id, state });
 	const batches = [{ id: 'B', label: 'Staffel 1' }];
 
 	it('moves a batch as one block', () => {
@@ -166,5 +156,50 @@ describe('queue units', () => {
 		const sections = queueSections(jobs, batches);
 		expect(sections.running.map((unit) => unit.key)).toEqual(['batch:B']);
 		expect(sections.waiting.map((unit) => unit.key)).toEqual(['job:c']);
+	});
+});
+
+describe('time left', () => {
+	it.each([
+		[0, 'noch 1 Sek.'],
+		[44.2, 'noch 45 Sek.'],
+		[200, 'noch 3 Min. 20 Sek.'],
+		[3600, 'noch 1 Std. 0 Min.'],
+		[3890, 'noch 1 Std. 5 Min.']
+	])('describes %d seconds', (seconds, text) => expect(formatTimeLeft(seconds)).toBe(text));
+});
+
+describe('rate meter', () => {
+	const meter = () => {
+		let time = 0;
+		const measure = rateMeter(() => time);
+		return (at: number, bytes: number) => {
+			time = at;
+			return measure(bytes);
+		};
+	};
+
+	it('needs a second of data', () => {
+		const at = meter();
+		expect(at(0, 0)).toBeNull();
+		expect(at(500, 500)).toBeNull();
+		expect(at(1000, 2000)).toBe(2000);
+	});
+
+	it('averages over the last seconds only', () => {
+		const at = meter();
+		for (let second = 0; second <= 5; second++) at(second * 1000, second * 100);
+		// One fast second counts for a fifth
+		expect(at(6000, 1500)).toBe(280);
+		for (let second = 7; second <= 11; second++) at(second * 1000, 1500 + (second - 6) * 10);
+		expect(at(12000, 1560)).toBe(10);
+	});
+
+	it('starts over when bytes are lost', () => {
+		const at = meter();
+		at(0, 0);
+		at(1000, 800);
+		expect(at(2000, 400)).toBeNull();
+		expect(at(3000, 500)).toBe(100);
 	});
 });

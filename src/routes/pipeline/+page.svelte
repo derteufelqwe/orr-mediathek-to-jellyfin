@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import JobRow from '#lib/components/JobRow.svelte';
 	import QueueUnit from '#lib/components/QueueUnit.svelte';
 	import StatsStrip from '#lib/components/StatsStrip.svelte';
 	import WaitingList from '#lib/components/WaitingList.svelte';
 	import { countState, queueSections } from '#lib/shared/units.ts';
 
-	const sections = $derived(queueSections(queue.snapshot.jobs, queue.snapshot.batches));
+	const sections = $derived(queueSections(pipeline.snapshot.jobs, pipeline.snapshot.batches));
 	const finishedCount = $derived(
 		countState(
 			sections.finished.flatMap((unit) => unit.jobs),
@@ -16,10 +16,10 @@
 	);
 </script>
 
-<svelte:head><title>Downloads · Mediathek-Loader</title></svelte:head>
+<svelte:head><title>Pipeline · Mediathek-Loader</title></svelte:head>
 
 <div class="page">
-	<h1>Downloads</h1>
+	<h1>Pipeline</h1>
 	<StatsStrip />
 
 	{#if sections.running.length}
@@ -53,9 +53,11 @@
 		</details>
 	{/if}
 
-	{#if !queue.snapshot.jobs.length}
+	{#if !pipeline.snapshot.jobs.length}
 		<div class="empty">
-			Noch keine Downloads. <a class="btn" href={resolve('/')}>Titel suchen</a>
+			<p>Die Pipeline ist leer.</p>
+			<a class="btn" href={resolve('/suche')}>In der Mediathek suchen</a>
+			<a class="btn" href={resolve('/hochladen')}>Datei hochladen</a>
 		</div>
 	{/if}
 </div>

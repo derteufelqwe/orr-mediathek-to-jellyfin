@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { remux, RemuxOptions } from '../src/lib/server/download/ffmpeg.ts';
 import type { TransferProgress } from '../src/lib/server/download/transfer.ts';
 import { createRunner } from '../src/lib/server/download/runner.ts';
+import { stagedFile } from '../src/lib/server/pipeline/staging.ts';
 import {
 	downloadSegments,
 	loadPlaylists,
@@ -13,7 +14,7 @@ import {
 import { segmentDirectory } from '../src/lib/server/download/work-files.ts';
 import type { ResolvedStreams } from '../src/lib/server/sources/source.ts';
 import type { Job } from '../src/lib/shared/types.ts';
-import { newJob, temporaryDirectories } from './helpers.ts';
+import { activeJob, newJob, processing, reportInto, temporaryDirectories } from './helpers.ts';
 
 const temporaryDirectory = temporaryDirectories();
 const URLS = { video: 'https://cdn.test/video.m3u8', audio: 'https://cdn.test/audio.m3u8' };
@@ -176,23 +177,12 @@ describe('segment download', () => {
 });
 
 describe('adaptive download', () => {
-	const job = (): Job => ({
-		...newJob('film'),
-		id: '1',
-		state: 'active',
-		progress: 0,
-		downloadedBytes: 0,
-		totalBytes: null,
-		bytesPerSecond: 0,
-		resolvedQuality: null,
-		resumable: false,
-		error: null,
-		warning: null
-	});
+	const job = (): Job => activeJob(newJob('film'));
 
 	async function setUp(options: FakeOptions = {}, mergeFails = false) {
-		const downloadDir = await temporaryDirectory();
-		const target = path.join(downloadDir, 'Filme', 'film', 'film.mp4');
+		const directories = processing(await temporaryDirectory());
+		const target = stagedFile(directories.stagingDir, 'Filme/film/film.mp4');
+		const library = path.join(directories.libraryDir, 'Filme', 'film', 'film.mp4');
 		const merges: { options: RemuxOptions; files: string[] }[] = [];
 		const merge: typeof remux = async (remuxOptions) => {
 			const files = remuxOptions.cwd ? await readdir(remuxOptions.cwd) : [];
@@ -215,19 +205,22 @@ describe('adaptive download', () => {
 			]
 		};
 		const runner = createRunner({
+			...directories,
 			streams: async () => streams,
-			downloadDir,
 			ffmpegPath: 'ffmpeg',
 			connections: 2,
 			fetchImpl: fakeCdn(options).fetchImpl,
 			remux: merge
 		});
-		const start = () => runner.run(job(), new AbortController().signal, () => {});
-		return { runner, start, merges, target };
+		const start = () => {
+			const started = job();
+			return runner.run(started, new AbortController().signal, reportInto(started));
+		};
+		return { runner, start, merges, target, library };
 	}
 
 	it('merges the local segments and removes them afterwards', async () => {
-		const { start, merges, target } = await setUp();
+		const { start, merges, target, library } = await setUp();
 
 		await start();
 
@@ -239,7 +232,7 @@ describe('adaptive download', () => {
 			output: `${target}.part`
 		});
 		expect(merges[0]?.files).toContain('video-00003.ts');
-		expect(await readFile(target, 'utf8')).toBe('merged');
+		expect(await readFile(library, 'utf8')).toBe('merged');
 		expect(existsSync(segmentDirectory(target))).toBe(false);
 	});
 

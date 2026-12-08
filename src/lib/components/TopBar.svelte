@@ -1,12 +1,28 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import { status } from '#lib/client/status.svelte.ts';
 	import Icon from './Icon.svelte';
 
-	const waiting = $derived(queue.counts.active + queue.counts.queued);
-	const onDownloads = $derived(page.url.pathname === resolve('/downloads'));
+	const waiting = $derived(pipeline.counts.active + pipeline.counts.queued);
+	const path = $derived(page.url.pathname);
+	/** A title's page belongs to the search it was found with */
+	const links = $derived([
+		{ href: resolve('/'), label: 'Start', current: path === resolve('/') },
+		{
+			href: resolve('/suche'),
+			label: 'Mediathek',
+			current: path === resolve('/suche') || path.startsWith(`${resolve('/')}titel/`)
+		},
+		{ href: resolve('/hochladen'), label: 'Hochladen', current: path === resolve('/hochladen') },
+		{
+			href: resolve('/pipeline'),
+			label: 'Pipeline',
+			current: path === resolve('/pipeline'),
+			badge: waiting
+		}
+	]);
 
 	const jellyfin = $derived.by(() => {
 		const current = status.current?.jellyfin;
@@ -25,15 +41,17 @@
 			Mediathek-Loader
 		</a>
 		<nav aria-label="Hauptnavigation">
-			<a href={resolve('/')} aria-current={page.url.pathname === resolve('/') ? 'page' : undefined}>
-				Suche
-			</a>
-			<a href={resolve('/downloads')} aria-current={onDownloads ? 'page' : undefined}>
-				Downloads{#if waiting}<span class="badge num">{waiting}</span>{/if}
-			</a>
+			<!-- The addresses are resolved above -->
+			<!-- eslint-disable svelte/no-navigation-without-resolve -->
+			{#each links as link (link.href)}
+				<a href={link.href} aria-current={link.current ? 'page' : undefined}>
+					{link.label}{#if link.badge}<span class="badge num">{link.badge}</span>{/if}
+				</a>
+			{/each}
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		</nav>
 		<span class="info">
-			{#if !queue.connected}
+			{#if !pipeline.connected}
 				<span class="dot bad"></span>Verbindung zum Server wird aufgebaut
 			{:else if jellyfin}
 				<span class="dot {jellyfin.tone}"></span>{jellyfin.text}

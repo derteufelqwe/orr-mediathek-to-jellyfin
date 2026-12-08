@@ -1,24 +1,25 @@
-/** The download queue: scheduling, state changes, persistence and notifications. */
+/** The pipeline: scheduling, state changes, persistence and notifications. */
 import type { Batch, Job, JobSpec, QueueSnapshot } from '../../shared/types.ts';
 import { isPending, moveUnit } from '../../shared/units.ts';
+import type { JobReport, JobRunner } from '../download/runner.ts';
+import { speedMeter } from '../download/speed.ts';
 import { AppError, errorMessage } from '../errors.ts';
 import type { JsonStore } from '../json-store.ts';
 import type { Library } from '../library.ts';
-import { upgradeItem } from '../migrate.ts';
-import type { JobRunner } from './runner.ts';
-import { speedMeter } from './speed.ts';
-import type { TransferProgress } from './transfer.ts';
+import { upgradeJob } from '../migrate.ts';
+import { targetKey } from './staging.ts';
 
-export interface QueueState {
+export interface PipelineState {
 	jobs: Job[];
 	batches: Batch[];
 }
 
-interface QueueDependencies {
+interface PipelineDependencies {
 	runner: JobRunner;
 	library: Library;
-	store: JsonStore<QueueState>;
-	maxParallel: number;
+	store: JsonStore<PipelineState>;
+	/** How many jobs are in the pipeline at once, from download to library */
+	parallelLimit: number;
 	/** Called when nothing is left to run and at least one video was saved */
 	onFinished?: () => Promise<void>;
 }
@@ -32,25 +33,31 @@ interface Run {
 	finished: Promise<void>;
 }
 
-/** File systems may ignore case, so targets are compared that way */
-const targetKey = (job: JobSpec) => job.target.toLowerCase();
+const UPLOAD_INTERRUPTED = 'Upload unterbrochen. Bitte die Datei erneut hochladen.';
+
+const itemIdOf = (job: JobSpec) => (job.source.kind === 'mediathek' ? job.source.item.id : null);
 
 const createJob = (spec: JobSpec): Job => ({
 	...spec,
 	id: crypto.randomUUID(),
 	state: 'queued',
+	stage: spec.source.kind === 'upload' ? 'upload' : 'download',
+	waiting: false,
 	progress: 0,
 	downloadedBytes: 0,
 	totalBytes: null,
 	bytesPerSecond: 0,
 	resolvedQuality: null,
 	resumable: false,
+	videoCodec: null,
+	transcoded: null,
+	captionsUrl: null,
 	error: null,
 	warning: null
 });
 
-export class DownloadQueue {
-	readonly #dependencies: QueueDependencies;
+export class Pipeline {
+	readonly #dependencies: PipelineDependencies;
 	readonly #runs = new Map<string, Run>();
 	readonly #listeners = new Set<(snapshot: QueueSnapshot) => void>();
 	#jobs: Job[] = [];
@@ -61,21 +68,34 @@ export class DownloadQueue {
 	/** A video was saved since the last onFinished */
 	#saved = false;
 
-	constructor(dependencies: QueueDependencies) {
+	constructor(dependencies: PipelineDependencies) {
 		this.#dependencies = dependencies;
 	}
 
-	/** Restores the saved queue. Downloads interrupted by a restart are queued again. */
+	/** Restores the saved jobs. Work interrupted by a restart is queued again. */
 	async load(): Promise<void> {
 		const state = await this.#dependencies.store.load();
 		this.#batches = state?.batches ?? [];
-		this.#jobs = (state?.jobs ?? []).map((job) => ({
-			...job,
-			item: upgradeItem(job.item),
-			state: job.state === 'active' ? 'queued' : job.state,
-			progress: job.state === 'active' && !job.resumable ? 0 : job.progress,
-			bytesPerSecond: 0
-		}));
+		const saved = (state?.jobs ?? []).map(upgradeJob);
+		this.#jobs = saved.map(({ job }) => {
+			const restored: Job = { ...job, bytesPerSecond: 0, waiting: false };
+			// A browser's upload cannot be continued after a restart
+			if (job.stage === 'upload' && isPending(job)) {
+				return { ...restored, state: 'failed', progress: 0, error: UPLOAD_INTERRUPTED };
+			}
+			if (job.state === 'active') {
+				restored.state = 'queued';
+				if (!job.resumable) restored.progress = 0;
+			}
+			return restored;
+		});
+		// Before anything starts, so that old files are gone before new ones are written
+		for (const { job, legacy } of saved) {
+			if (!legacy) continue;
+			await this.#dependencies.runner
+				.discard(job)
+				.catch((error) => console.error('Cannot remove partial download:', error));
+		}
 		this.#schedule();
 	}
 
@@ -88,7 +108,8 @@ export class DownloadQueue {
 	}
 
 	pendingItemIds(): Set<string> {
-		return new Set(this.#jobs.filter(isPending).map((job) => job.item.id));
+		const ids = this.#jobs.filter(isPending).map(itemIdOf);
+		return new Set(ids.filter((id) => id !== null));
 	}
 
 	subscribe(listener: (snapshot: QueueSnapshot) => void): () => void {
@@ -96,18 +117,25 @@ export class DownloadQueue {
 		return () => this.#listeners.delete(listener);
 	}
 
-	add(jobs: JobSpec[], batch: Batch | null = null): void {
-		this.#assertNoConflicts(jobs);
-		this.#dropEarlierEntries(jobs);
+	/** Returns the ids of the new jobs, in the order given. */
+	add(specs: JobSpec[], batch: Batch | null = null): string[] {
+		this.#assertNoConflicts(specs);
+		this.#dropEarlierEntries(specs);
 		if (batch) this.#batches.push(batch);
-		this.#jobs.push(...jobs.map(createJob));
+		const jobs = specs.map(createJob);
+		this.#jobs.push(...jobs);
 		this.#update();
+		return jobs.map((job) => job.id);
 	}
 
 	pause(id: string): void {
 		const job = this.#find(id);
 		if (job.state !== 'active' && job.state !== 'queued') return;
+		if (job.stage === 'upload') {
+			throw new AppError('Ein Upload lässt sich nicht pausieren.', 409);
+		}
 		job.state = 'paused';
+		job.waiting = false;
 		job.bytesPerSecond = 0;
 		if (!job.resumable) this.#resetProgress(job);
 		this.#runs.get(id)?.controller.abort();
@@ -145,7 +173,7 @@ export class DownloadQueue {
 		this.#changed();
 	}
 
-	/** Stops all downloads and saves the queue, so they continue after a restart. */
+	/** Stops all work and saves the jobs, so they continue after a restart. */
 	async shutdown(): Promise<void> {
 		this.#stopped = true;
 		const runs = [...this.#runs.values()];
@@ -156,31 +184,39 @@ export class DownloadQueue {
 		await this.#save();
 	}
 
-	/** No title is queued twice, and no two downloads write the same file. */
-	#assertNoConflicts(jobs: JobSpec[]): void {
+	/** No title is queued twice, and no two jobs write the same file. */
+	#assertNoConflicts(specs: JobSpec[]): void {
 		const items = this.pendingItemIds();
-		const targets = new Set(this.#jobs.filter(isPending).map(targetKey));
-		for (const job of jobs) {
-			if (items.has(job.item.id)) {
-				throw new AppError(`„${job.item.title}“ ist schon in der Warteschlange.`, 409);
+		const targets = new Set(this.#jobs.filter(isPending).map((job) => targetKey(job.target)));
+		for (const spec of specs) {
+			if (spec.source.kind === 'mediathek') {
+				const { id, title } = spec.source.item;
+				if (items.has(id)) {
+					throw new AppError(`„${title}“ ist schon in der Warteschlange.`, 409);
+				}
+				items.add(id);
 			}
-			if (targets.has(targetKey(job))) {
-				throw new AppError(`Ein anderer Download schreibt schon nach ${job.target}.`, 409);
+			if (targets.has(targetKey(spec.target))) {
+				throw new AppError(`Ein anderer Auftrag schreibt schon nach ${spec.target}.`, 409);
 			}
-			items.add(job.item.id);
-			targets.add(targetKey(job));
+			targets.add(targetKey(spec.target));
 		}
 	}
 
-	/** New jobs replace older finished or failed entries for the same title. */
-	#dropEarlierEntries(jobs: JobSpec[]): void {
-		const items = new Set(jobs.map((job) => job.item.id));
-		const targets = new Set(jobs.map(targetKey));
-		const replaced = this.#jobs.filter((job) => !isPending(job) && items.has(job.item.id));
+	/** New jobs replace older finished or failed entries for the same title or upload. */
+	#dropEarlierEntries(specs: JobSpec[]): void {
+		const items = new Set(specs.map(itemIdOf).filter((id) => id !== null));
+		const targets = new Set(specs.map((spec) => targetKey(spec.target)));
+		const replaced = this.#jobs.filter((job) => {
+			if (isPending(job)) return false;
+			const itemId = itemIdOf(job);
+			if (itemId) return items.has(itemId);
+			return job.state === 'failed' && targets.has(targetKey(job.target));
+		});
 		this.#jobs = this.#jobs.filter((job) => !replaced.includes(job));
 		for (const old of replaced) {
-			// A part file at the same target is left for the new job to continue
-			if (old.state === 'failed' && !targets.has(targetKey(old))) this.#discard(old);
+			// Files of the same target are left for the new job to continue
+			if (old.state === 'failed' && !targets.has(targetKey(old.target))) this.#discard(old);
 		}
 	}
 
@@ -195,12 +231,12 @@ export class DownloadQueue {
 		job.downloadedBytes = 0;
 	}
 
-	/** Deletes a job's part file, once its download has let go of it. */
+	/** Deletes a job's unfinished files, once its run has let go of them. */
 	#discard(job: Job, stopped: Promise<void> = Promise.resolve()): void {
 		void stopped
 			.then(async () => {
 				const shared = this.#jobs.some(
-					(other) => isPending(other) && targetKey(other) === targetKey(job)
+					(other) => isPending(other) && targetKey(other.target) === targetKey(job.target)
 				);
 				if (!shared) await this.#dependencies.runner.discard(job);
 			})
@@ -210,10 +246,16 @@ export class DownloadQueue {
 	#schedule(): void {
 		if (this.#stopped) return;
 		let active = this.#jobs.filter((job) => job.state === 'active').length;
-		for (const job of this.#jobs) {
-			if (active >= this.#dependencies.maxParallel) break;
+		// Jobs that already take up staging space go first, to free it
+		const queued = this.#jobs.filter((job) => job.state === 'queued');
+		const inOrder = [
+			...queued.filter((job) => job.stage === 'process'),
+			...queued.filter((job) => job.stage !== 'process')
+		];
+		for (const job of inOrder) {
+			if (active >= this.#dependencies.parallelLimit) break;
 			// A job that was just paused may still be shutting down
-			if (job.state !== 'queued' || this.#runs.has(job.id)) continue;
+			if (this.#runs.has(job.id)) continue;
 			active++;
 			this.#start(job);
 		}
@@ -223,40 +265,59 @@ export class DownloadQueue {
 		const controller = new AbortController();
 		job.state = 'active';
 		job.error = null;
-		job.warning = null;
+		if (job.stage !== 'process') job.warning = null;
 
-		const measure = speedMeter();
-		const onProgress = (progress: TransferProgress) => {
-			if (controller.signal.aborted) return;
-			job.bytesPerSecond = measure(progress.downloadedBytes) ?? job.bytesPerSecond;
-			job.progress = progress.fraction;
-			job.downloadedBytes = progress.downloadedBytes;
-			job.totalBytes = progress.totalBytes;
-			job.resumable = progress.resumable;
-			this.#progressed();
+		let measure = speedMeter();
+		const report: JobReport = ({ progress, downloadedBytes, totalBytes, resumable, ...facts }) => {
+			const turn =
+				(facts.stage !== undefined && facts.stage !== job.stage) || facts.waiting !== undefined;
+			// Facts hold even for a run that is being stopped, its progress does not
+			Object.assign(job, facts);
+			if (turn) {
+				measure = speedMeter();
+				job.bytesPerSecond = 0;
+			}
+			if (!controller.signal.aborted || turn) {
+				if (downloadedBytes !== undefined) {
+					job.bytesPerSecond = measure(downloadedBytes) ?? job.bytesPerSecond;
+					job.downloadedBytes = downloadedBytes;
+				}
+				if (progress !== undefined) job.progress = progress;
+				if (totalBytes !== undefined) job.totalBytes = totalBytes;
+				if (resumable !== undefined) job.resumable = resumable;
+			}
+			if (turn) this.#changed();
+			else this.#progressed();
 		};
 
 		const finished = this.#dependencies.runner
-			.run(job, controller.signal, onProgress)
+			.run(job, controller.signal, report)
 			.then(async (result) => {
 				// The video is in place, even if a pause or shutdown came in meanwhile
-				await this.#dependencies.library.record(job.item.id, result.target);
+				if (job.source.kind === 'mediathek') {
+					await this.#dependencies.library.record(job.source.item.id, result.target);
+				}
 				this.#saved = true;
 				Object.assign(job, {
 					state: 'done',
+					waiting: false,
 					progress: 1,
 					bytesPerSecond: 0,
+					downloadedBytes: result.sizeBytes,
+					totalBytes: result.sizeBytes,
 					target: result.target,
-					resolvedQuality: result.resolvedQuality,
 					warning: result.warning
 				});
 				this.#pruneFinished();
+				// The staged video is gone: after a crash, this job must not be processed again
+				await this.#save();
 			})
 			.catch((error) => {
 				// Pause, removal and shutdown have already set the state they want
 				if (controller.signal.aborted) return;
-				console.error(`Download of ${job.item.id} failed:`, error);
+				console.error(`Job for ${job.target} failed:`, error);
 				job.state = 'failed';
+				job.waiting = false;
 				job.bytesPerSecond = 0;
 				job.error = errorMessage(error);
 			})

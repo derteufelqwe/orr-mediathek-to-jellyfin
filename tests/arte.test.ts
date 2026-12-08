@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ffmpegArguments, type RemuxOptions } from '../src/lib/server/download/ffmpeg.ts';
 import { createRunner } from '../src/lib/server/download/runner.ts';
+import { stagedFile } from '../src/lib/server/pipeline/staging.ts';
 import { downloadFiles, loadPlaylists } from '../src/lib/server/download/segments.ts';
 import { segmentDirectory } from '../src/lib/server/download/work-files.ts';
 import { parseMasterPlaylist, parseSingleFilePlaylist, pickAudio } from '../src/lib/server/hls.ts';
@@ -15,8 +16,8 @@ import { search, searchPath } from '../src/lib/server/sources/arte/search.ts';
 import { buildSeries } from '../src/lib/server/sources/arte/series.ts';
 import { buildStreams, pickSubtitles } from '../src/lib/server/sources/arte/streams.ts';
 import { unsupported } from '../src/lib/shared/sources.ts';
-import type { Job, SearchTerms } from '../src/lib/shared/types.ts';
-import { newJob, temporaryDirectories } from './helpers.ts';
+import type { SearchTerms } from '../src/lib/shared/types.ts';
+import { activeJob, newJob, processing, reportInto, temporaryDirectories } from './helpers.ts';
 
 const temporaryDirectory = temporaryDirectories();
 
@@ -375,10 +376,11 @@ describe('downloading files of an adaptive stream', () => {
 	});
 
 	it('is merged by the runner, which warns about missing German audio', async () => {
-		const downloadDir = await temporaryDirectory();
-		const target = path.join(downloadDir, 'Filme', 'film', 'film.mp4');
+		const directories = processing(await temporaryDirectory());
+		const target = stagedFile(directories.stagingDir, 'Filme/film/film.mp4');
 		const merges: RemuxOptions[] = [];
 		const runner = createRunner({
+			...directories,
 			streams: async () => ({
 				audioTracks: ['main'],
 				captionsUrl: null,
@@ -393,7 +395,6 @@ describe('downloading files of an adaptive stream', () => {
 					}
 				]
 			}),
-			downloadDir,
 			ffmpegPath: 'ffmpeg',
 			connections: 2,
 			fetchImpl: fakeFiles().fetchImpl,
@@ -403,9 +404,9 @@ describe('downloading files of an adaptive stream', () => {
 				await writeFile(remux.output, 'merged');
 			}
 		});
-		const job = { ...newJob('film'), id: '1' } as Job;
+		const job = activeJob(newJob('film'));
 
-		const result = await runner.run(job, new AbortController().signal, () => {});
+		const result = await runner.run(job, new AbortController().signal, reportInto(job));
 
 		expect(merges[0]).toMatchObject({
 			source: 'files',

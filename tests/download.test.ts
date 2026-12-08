@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -14,7 +14,14 @@ import type { TransferProgress } from '../src/lib/server/download/transfer.ts';
 import { partStatePath } from '../src/lib/server/download/work-files.ts';
 import type { ResolvedStreams } from '../src/lib/server/sources/source.ts';
 import type { Job } from '../src/lib/shared/types.ts';
-import { item, newJob, temporaryDirectories } from './helpers.ts';
+import {
+	activeJob,
+	item,
+	newJob,
+	processing,
+	reportInto,
+	temporaryDirectories
+} from './helpers.ts';
 
 const CONTENT = randomBytes(300_000);
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -159,23 +166,12 @@ describe('ranged download', () => {
 });
 
 describe('runner', () => {
-	const job = (overrides: Parameters<typeof newJob>[1] = {}): Job => ({
-		...newJob('film', overrides),
-		id: '1',
-		state: 'active',
-		progress: 0,
-		downloadedBytes: 0,
-		totalBytes: null,
-		bytesPerSecond: 0,
-		resolvedQuality: null,
-		resumable: false,
-		error: null,
-		warning: null
-	});
+	const job = (overrides: Parameters<typeof newJob>[1] = {}): Job =>
+		activeJob(newJob('film', overrides));
 
 	async function setUp() {
 		const { url } = await serve();
-		const downloadDir = await temporaryDirectory();
+		const directories = processing(await temporaryDirectory());
 		const streams: ResolvedStreams = {
 			audioTracks: ['main'],
 			captionsUrl: null,
@@ -191,24 +187,26 @@ describe('runner', () => {
 			]
 		};
 		const runner = createRunner({
+			...directories,
 			streams: async () => streams,
-			downloadDir,
 			ffmpegPath: 'unused',
 			connections: 2
 		});
-		const start = (target: Job) => runner.run(target, new AbortController().signal, () => {});
-		return { runner, start, downloadDir };
+		const start = (target: Job) =>
+			runner.run(target, new AbortController().signal, reportInto(target));
+		return { runner, start, ...directories };
 	}
 
-	it('writes the video with its metadata', async () => {
-		const { start, downloadDir } = await setUp();
+	it('stages the video, then writes it with its metadata into the library', async () => {
+		const { start, libraryDir, stagingDir } = await setUp();
 		const result = await start(
 			job({ options: { quality: 'best', audio: 'main', subtitles: true, writeNfo: true } })
 		);
 
-		expect(result).toMatchObject({ target: 'Filme/film/film.mp4', resolvedQuality: 'high' });
+		expect(result).toMatchObject({ target: 'Filme/film/film.mp4', sizeBytes: CONTENT.length });
+		expect(await readdir(stagingDir)).toEqual([]);
 		expect(result.warning).toBe('Keine Untertitel verfügbar.');
-		const folder = path.join(downloadDir, 'Filme', 'film');
+		const folder = path.join(libraryDir, 'Filme', 'film');
 		expect(digest(await readFile(path.join(folder, 'film.mp4')))).toBe(digest(CONTENT));
 		expect(await readFile(path.join(folder, 'film.nfo'), 'utf8')).toContain('<movie>');
 		expect(existsSync(path.join(folder, 'film.mp4.part'))).toBe(false);

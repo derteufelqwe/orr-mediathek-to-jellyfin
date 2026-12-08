@@ -1,16 +1,23 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import '../app.css';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import { status } from '#lib/client/status.svelte.ts';
+	import { uploads } from '#lib/client/uploads.svelte.ts';
 	import DownloadDialogs from '#lib/components/DownloadDialogs.svelte';
 	import Toast from '#lib/components/Toast.svelte';
 	import TopBar from '#lib/components/TopBar.svelte';
 
 	let { children } = $props();
 
+	// Here rather than on the upload page: uploads go on while other pages are open
+	$effect(() => {
+		const snapshot = pipeline.snapshot;
+		untrack(() => uploads.sync(snapshot));
+	});
+
 	onMount(() => {
-		const disconnect = queue.connect();
+		const disconnect = pipeline.connect();
 		const stopWatching = status.watch();
 		return () => {
 			disconnect();
@@ -18,6 +25,12 @@
 		};
 	});
 </script>
+
+<svelte:window
+	onbeforeunload={(event) => {
+		if (uploads.holding.size) event.preventDefault();
+	}}
+/>
 
 <svelte:head>
 	<title>Mediathek-Loader</title>

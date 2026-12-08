@@ -1,5 +1,6 @@
 /** Validation of everything the browser sends. */
-import { MAX_QUERY_LENGTH, MAX_SERIES_EPISODES } from '../shared/limits.ts';
+import { MAX_QUERY_LENGTH, MAX_SERIES_EPISODES, MAX_UPLOAD_FILES } from '../shared/limits.ts';
+import { videoExtension } from '../shared/naming.ts';
 import { itemKey, parseItemKey, SOURCE_IDS, type SourceId } from '../shared/sources.ts';
 import {
 	AUDIO_TRACKS,
@@ -12,7 +13,9 @@ import {
 	type JobAction,
 	type Metadata,
 	type SearchCursor,
-	type SearchQuery
+	type SearchQuery,
+	type UploadFile,
+	type UploadRequest
 } from '../shared/types.ts';
 import { AppError } from './errors.ts';
 
@@ -127,6 +130,65 @@ export function downloadRequest(value: unknown): DownloadRequest {
 		};
 	}
 	throw invalid('kind');
+}
+
+function wholeNumber(value: unknown, what: string, min: number, max: number): number {
+	if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) {
+		throw invalid(what);
+	}
+	return value as number;
+}
+
+function uploadFile(value: Record<string, unknown>): UploadFile {
+	const name = text(value.name, 'name', MAX_FILE_NAME_LENGTH);
+	if (!videoExtension(name)) {
+		throw new AppError(`Dieses Dateiformat wird nicht unterstützt: ${name}`);
+	}
+	return { name, size: wholeNumber(value.size, 'size', 1, Number.MAX_SAFE_INTEGER) };
+}
+
+function requiredTitle(value: unknown, message: string): string {
+	const result = text(value, 'title', MAX_NAMING_LENGTH).trim();
+	if (!result) throw new AppError(message);
+	return result;
+}
+
+export function uploadRequest(value: unknown): UploadRequest {
+	const raw = object(value, 'body');
+	if (raw.kind === 'film') {
+		return {
+			kind: 'film',
+			title: requiredTitle(raw.title, 'Gib einen Titel ein.'),
+			year: raw.year === null ? null : wholeNumber(raw.year, 'year', 1870, 2200),
+			file: uploadFile(object(raw.file, 'file'))
+		};
+	}
+	if (raw.kind === 'series') {
+		const { episodes } = raw;
+		if (!Array.isArray(episodes) || !episodes.length || episodes.length > MAX_UPLOAD_FILES) {
+			throw invalid('episodes');
+		}
+		return {
+			kind: 'series',
+			seriesTitle: requiredTitle(raw.seriesTitle, 'Gib einen Serientitel ein.'),
+			season: wholeNumber(raw.season, 'season', 0, 9999),
+			episodes: episodes.map((entry) => {
+				const episode = object(entry, 'episode');
+				return {
+					...uploadFile(episode),
+					episode: wholeNumber(episode.episode, 'episode', 0, 9999),
+					title: text(episode.title, 'title', MAX_NAMING_LENGTH)
+				};
+			})
+		};
+	}
+	throw invalid('kind');
+}
+
+/** Where a part of an uploaded file starts */
+export function uploadOffset(value: string | null): number {
+	if (!value || !/^\d{1,15}$/.test(value)) throw invalid('offset');
+	return Number(value);
 }
 
 /** "zdf,ard"; all sources if not given */

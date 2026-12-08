@@ -14,13 +14,13 @@ import type {
 	SingleDownloadRequest
 } from '../shared/types.ts';
 import type { Catalog } from './catalog.ts';
-import type { DownloadQueue } from './download/queue.ts';
 import { AppError } from './errors.ts';
 import type { Library } from './library.ts';
+import type { Pipeline } from './pipeline/pipeline.ts';
 
 export interface DownloadServices {
 	catalog: Pick<Catalog, 'video' | 'series'>;
-	queue: Pick<DownloadQueue, 'add' | 'pendingItemIds'>;
+	pipeline: Pick<Pipeline, 'add' | 'pendingItemIds'>;
 	library: Pick<Library, 'existingIds'>;
 	folders: LibraryFolders;
 }
@@ -40,7 +40,7 @@ const episodeMetadata = (episode: MediaItem): Metadata => ({
 });
 
 export async function queueSingle(
-	{ catalog, queue, folders }: DownloadServices,
+	{ catalog, pipeline, folders }: DownloadServices,
 	request: SingleDownloadRequest
 ): Promise<number> {
 	const problem = nameProblem(request.fileName);
@@ -48,12 +48,11 @@ export async function queueSingle(
 
 	const item = await catalog.video(request.itemId);
 	const seriesTitle = request.folder === 'shows' ? item.seriesTitle : null;
-	queue.add([
+	pipeline.add([
 		{
-			item,
+			source: { kind: 'mediathek', item, options: request.options },
 			batchId: null,
 			target: singleTarget(item, folders, request.folder, request.fileName),
-			options: request.options,
 			metadata: request.metadata,
 			series: seriesTitle ? jobSeries(seriesTitle) : null,
 			overwrite: false
@@ -63,7 +62,7 @@ export async function queueSingle(
 }
 
 export async function queueSeries(
-	{ catalog, queue, library, folders }: DownloadServices,
+	{ catalog, pipeline, library, folders }: DownloadServices,
 	request: SeriesDownloadRequest
 ): Promise<number> {
 	const { series, seasons } = await catalog.series(request.seriesId);
@@ -71,21 +70,20 @@ export async function queueSeries(
 	const episodes = allEpisodes(seasons).filter((item) => wanted.has(item.id));
 	const plan = planSeries(episodes, request.naming, folders, {
 		library: new Set(library.existingIds()),
-		pending: queue.pendingItemIds()
+		pending: pipeline.pendingItemIds()
 	});
 	if (plan.problem) throw new AppError(plan.problem);
 	if (!plan.selected.length) throw new AppError('Es gibt keine Folge zu laden.');
 
 	const batch = { id: crypto.randomUUID(), label: request.label };
 	const jobs = plan.selected.map(({ episode, target, overwrite }): JobSpec => ({
-		item: episode,
+		source: { kind: 'mediathek', item: episode, options: request.options },
 		batchId: batch.id,
 		target,
-		options: request.options,
 		metadata: episodeMetadata(episode),
 		series: jobSeries(request.naming.seriesTitle, series),
 		overwrite
 	}));
-	queue.add(jobs, batch);
+	pipeline.add(jobs, batch);
 	return jobs.length;
 }

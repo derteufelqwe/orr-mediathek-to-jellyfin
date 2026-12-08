@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
-	import { titleParams } from '#lib/shared/sources.ts';
-	import { itemSubtitle, jobQuality } from '#lib/client/labels.ts';
+	import { jobQuality, jobSubtitle } from '#lib/client/labels.ts';
 	import { formatBytes } from '#lib/shared/format.ts';
 	import type { Job } from '#lib/shared/types.ts';
 	import JobActions from './JobActions.svelte';
+	import JobTitle from './JobTitle.svelte';
 	import SourceLogo from './SourceLogo.svelte';
 
 	/** One-line form of a finished or waiting job */
@@ -16,9 +15,12 @@
 <div class="line">
 	<span class="tick">{job.state === 'done' ? '✓' : ''}</span>
 	<span class="name">
-		<SourceLogo source={job.item.source} size={11} />
-		<a href={resolve('/titel/[source=source]/[id]', titleParams(job.item.id))}>{job.item.title}</a>
-		<span class="muted">{itemSubtitle(job.item)}</span>
+		{#if job.source.kind === 'mediathek'}<SourceLogo
+				source={job.source.item.source}
+				size={11}
+			/>{/if}
+		<span class="title"><JobTitle {job} /></span>
+		<span class="muted">{jobSubtitle(job)}</span>
 	</span>
 	<span class="hint quality num">
 		{jobQuality(job)}{size ? `, ${formatBytes(size)}` : ''}
@@ -49,7 +51,7 @@
 	.name {
 		overflow-wrap: anywhere;
 	}
-	.name a {
+	.title {
 		margin-right: 12px;
 	}
 	.quality {

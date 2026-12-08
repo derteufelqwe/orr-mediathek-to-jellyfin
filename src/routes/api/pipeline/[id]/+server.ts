@@ -6,8 +6,8 @@ import type { RequestHandler } from './$types';
 export const PATCH: RequestHandler = ({ params, request }) =>
 	respond(async () => {
 		const action = jobAction(await readJson(request));
-		(await getApp()).queue[action](params.id);
+		(await getApp()).pipeline[action](params.id);
 	});
 
 export const DELETE: RequestHandler = ({ params }) =>
-	respond(async () => (await getApp()).queue.remove(params.id));
+	respond(async () => (await getApp()).pipeline.remove(params.id));

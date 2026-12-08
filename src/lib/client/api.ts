@@ -7,7 +7,8 @@ import type {
 	SearchQuery,
 	SearchResult,
 	ServerStatus,
-	StreamOptions
+	StreamOptions,
+	UploadRequest
 } from '#lib/shared/types.ts';
 
 export class ApiError extends Error {
@@ -34,6 +35,25 @@ async function request<T>(path: string, init: RequestInit = {}, fetchImpl = fetc
 		throw new ApiError(message ?? `Fehler ${response.status}`, response.status);
 	}
 	return body as T;
+}
+
+/** XMLHttpRequest, because fetch cannot tell how much of a body has been sent. */
+function putPart(path: string, part: Blob, onSent: (bytes: number) => void) {
+	return new Promise<{ received: number }>((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		xhr.open('PUT', path);
+		xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+		xhr.setRequestHeader('X-Mediathek-Upload', '1');
+		xhr.responseType = 'json';
+		xhr.upload.onprogress = (event) => onSent(event.loaded);
+		xhr.onerror = () => reject(new ApiError('Der Server ist nicht erreichbar.', 0));
+		xhr.onload = () => {
+			const body = xhr.response as { received: number; message?: string } | null;
+			if (xhr.status >= 200 && xhr.status < 300 && body) resolve(body);
+			else reject(new ApiError(body?.message ?? `Fehler ${xhr.status}`, xhr.status));
+		};
+		xhr.send(part);
+	});
 }
 
 const send = <T = unknown>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) =>
@@ -72,9 +92,12 @@ export const api = {
 	qualities: (id: string) => request<StreamOptions>(`${itemPath(id)}/qualities`),
 	status: () => request<ServerStatus>('/api/status'),
 	queueDownload: (body: DownloadRequest) => send<{ added: number }>('POST', '/api/downloads', body),
+	createUpload: (body: UploadRequest) => send<{ ids: string[] }>('POST', '/api/uploads', body),
+	uploadPart: (id: string, offset: number, part: Blob, onSent: (bytes: number) => void) =>
+		putPart(`/api/uploads/${segment(id)}?offset=${offset}`, part, onSent),
 	jobAction: (id: string, action: JobAction) =>
-		send('PATCH', `/api/downloads/${segment(id)}`, { action }),
-	removeJob: (id: string) => send('DELETE', `/api/downloads/${segment(id)}`),
-	reorder: (from: string, to: string) => send('POST', '/api/downloads/reorder', { from, to }),
+		send('PATCH', `/api/pipeline/${segment(id)}`, { action }),
+	removeJob: (id: string) => send('DELETE', `/api/pipeline/${segment(id)}`),
+	reorder: (from: string, to: string) => send('POST', '/api/pipeline/reorder', { from, to }),
 	scanLibrary: () => send('POST', '/api/jellyfin/scan', {})
 };

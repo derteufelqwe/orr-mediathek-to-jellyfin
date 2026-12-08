@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { dialogs } from '#lib/client/dialogs.svelte.ts';
 	import { episodeCount, seasonCount } from '#lib/client/labels.ts';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import EpisodeList from '#lib/components/EpisodeList.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
@@ -33,7 +33,7 @@
 		{/snippet}
 		{#snippet actions()}
 			{#if detail.kind === 'video'}
-				{#if queue.canDownload(item)}
+				{#if pipeline.canDownload(item)}
 					<button type="button" class="btn primary pill" onclick={() => dialogs.download(item)}>
 						<Icon name="download" />Herunterladen
 					</button>

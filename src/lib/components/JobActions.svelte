@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { api } from '#lib/client/api.ts';
 	import { toast } from '#lib/client/toast.svelte.ts';
+	import { uploads } from '#lib/client/uploads.svelte.ts';
 	import type { Job, JobAction } from '#lib/shared/types.ts';
+	import { jobTitle } from '#lib/shared/units.ts';
 	import Icon, { type IconName } from './Icon.svelte';
 
 	let { job }: { job: Job } = $props();
@@ -25,13 +27,18 @@
 		});
 		switch (job.state) {
 			case 'active': {
+				if (job.stage === 'upload') return [remove('Abbrechen')];
 				const label = job.resumable ? 'Pausieren' : 'Pausieren (beginnt danach von vorn)';
 				return [act('pause', 'pause', label), remove('Abbrechen')];
 			}
 			case 'paused':
 				return [act('resume', 'resume', 'Fortsetzen'), remove('Abbrechen')];
-			case 'failed':
-				return [act('retry', 'retry', 'Erneut versuchen'), remove('Entfernen')];
+			case 'failed': {
+				// An upload can only be repeated by the tab that still has the file
+				const repeatable = job.stage !== 'upload' || uploads.holding.has(job.id);
+				const retry = repeatable ? [act('retry', 'retry', 'Erneut versuchen')] : [];
+				return [...retry, remove('Entfernen')];
+			}
 			default:
 				return [remove('Entfernen')];
 		}
@@ -45,7 +52,7 @@
 			class="icon-button"
 			onclick={() => toast.guard(action.run)}
 			title={action.label}
-			aria-label="{action.label}: {job.item.title}"
+			aria-label="{action.label}: {jobTitle(job)}"
 		>
 			<Icon name={action.icon} />
 		</button>

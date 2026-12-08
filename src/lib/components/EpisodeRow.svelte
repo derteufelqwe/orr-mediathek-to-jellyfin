@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import { formatDate } from '#lib/shared/format.ts';
 	import { titleParams } from '#lib/shared/sources.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
@@ -23,7 +23,7 @@
 	<input
 		type="checkbox"
 		checked={picked}
-		disabled={!queue.canDownload(episode)}
+		disabled={!pipeline.canDownload(episode)}
 		onchange={(event) => onpick(event.currentTarget.checked)}
 		aria-label="{episode.title} auswählen"
 	/>

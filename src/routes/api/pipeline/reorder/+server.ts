@@ -6,5 +6,5 @@ import type { RequestHandler } from './$types';
 export const POST: RequestHandler = ({ request }) =>
 	respond(async () => {
 		const { from, to } = reorderRequest(await readJson(request));
-		(await getApp()).queue.reorder(from, to);
+		(await getApp()).pipeline.reorder(from, to);
 	});

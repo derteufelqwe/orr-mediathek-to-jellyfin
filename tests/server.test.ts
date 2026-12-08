@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
 	distinctFolders,
+	separateDirectories,
 	folderName,
 	integer,
 	optional,
@@ -53,6 +54,16 @@ describe('configuration', () => {
 		}
 		expect(distinctFolders(DEFAULT_FOLDERS)).toEqual(DEFAULT_FOLDERS);
 		expect(() => distinctFolders({ ...DEFAULT_FOLDERS, clips: 'Movies' })).toThrow('differ');
+	});
+});
+
+describe('staging directory', () => {
+	it('must lie apart from the library', () => {
+		expect(() => separateDirectories('/media', '/staging')).not.toThrow();
+		expect(() => separateDirectories('/media', '/media-staging')).not.toThrow();
+		for (const staging of ['/media', '/media/staging', '/']) {
+			expect(() => separateDirectories('/media', staging), staging).toThrow('STAGING_DIR');
+		}
 	});
 });
 
@@ -113,7 +124,7 @@ describe('queueing', () => {
 	const episodes = [item({ id: 'a', episode: 1 }), item({ id: 'b', episode: 2 })];
 
 	function services() {
-		const add = vi.fn();
+		const add = vi.fn<DownloadServices['pipeline']['add']>(() => []);
 		const value: DownloadServices = {
 			catalog: {
 				video: async () => item(),
@@ -122,7 +133,7 @@ describe('queueing', () => {
 					seasons: [{ number: 2, episodes }]
 				})
 			},
-			queue: {
+			pipeline: {
 				add,
 				pendingItemIds: () => new Set<string>()
 			},
@@ -157,9 +168,9 @@ describe('queueing', () => {
 		await expect(queueSeries(value, request)).resolves.toBe(1);
 		const [jobs, batch] = add.mock.calls[0] ?? [];
 		expect(jobs).toHaveLength(1);
-		expect(jobs[0]).toMatchObject({
+		expect(jobs?.[0]).toMatchObject({
 			target: 'shows/Bergdoktor/Season 02/Der Bergdoktor - S02E02 - Herzschmerzen.mp4',
-			batchId: batch.id,
+			batchId: batch?.id,
 			series: { title: 'Der Bergdoktor', description: 'Über die Serie' }
 		});
 	});

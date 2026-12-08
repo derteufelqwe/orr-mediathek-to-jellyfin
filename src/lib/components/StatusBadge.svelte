@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 
 	let { itemId }: { itemId: string } = $props();
 
-	const status = $derived(queue.statusOf(itemId));
+	const status = $derived(pipeline.statusOf(itemId));
 </script>
 
 {#if status}

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
-	import { itemSubtitle, jobQuality } from '#lib/client/labels.ts';
+	import { activityLabel, jobQuality, jobSubtitle, stageSteps } from '#lib/client/labels.ts';
 	import { formatBytes, percent } from '#lib/shared/format.ts';
-	import { titleParams } from '#lib/shared/sources.ts';
 	import type { Job } from '#lib/shared/types.ts';
 	import { isRunning } from '#lib/shared/units.ts';
+	import Icon from './Icon.svelte';
 	import JobActions from './JobActions.svelte';
+	import JobTitle from './JobTitle.svelte';
 	import Meter from './Meter.svelte';
 	import Thumbnail from './Thumbnail.svelte';
 
@@ -14,7 +14,7 @@
 	/** Below this, a size projected from the progress is too rough */
 	const MIN_PROGRESS_FOR_ESTIMATE = 0.02;
 
-	/** Remaining minutes. Adaptive streams have no known size, so it is projected. */
+	/** Remaining minutes. Streams and transcodes have no known size, so it is projected. */
 	const remaining = $derived.by(() => {
 		const projected =
 			job.progress > MIN_PROGRESS_FOR_ESTIMATE ? job.downloadedBytes / job.progress : 0;
@@ -22,28 +22,53 @@
 		if (!total || !job.bytesPerSecond) return null;
 		return Math.max(1, Math.round((total - job.downloadedBytes) / job.bytesPerSecond / 60));
 	});
+
+	const steps = $derived(stageSteps(job));
+	const current = $derived(job.stage === 'process' ? 1 : 0);
+	const size = $derived(job.source.kind === 'upload' ? job.source.size : (job.totalBytes ?? null));
 </script>
 
 <div class="job">
-	<div class="image"><Thumbnail item={job.item} showSource /></div>
+	<div class="image">
+		{#if job.source.kind === 'mediathek'}
+			<Thumbnail item={job.source.item} showSource />
+		{:else}
+			<span class="file"><Icon name="upload" size={22} /></span>
+		{/if}
+	</div>
 	<div class="text">
-		<a href={resolve('/titel/[source=source]/[id]', titleParams(job.item.id))}>
-			<span class="title">{job.item.title}</span>
-			<span class="hint">{itemSubtitle(job.item)}</span>
-		</a>
-		<div class="path">{job.target}</div>
+		<div>
+			<span class="title"><JobTitle {job} /></span>
+			<span class="hint">{jobSubtitle(job)}</span>
+		</div>
+		<ol class="plain-list steps" aria-label="Schritte">
+			{#each steps as step, index (index)}
+				<li
+					class:passed={index < current}
+					aria-current={index === current && job.state !== 'queued' ? 'step' : undefined}
+				>
+					{step}
+				</li>
+			{/each}
+		</ol>
+		<div class="path">
+			{job.source.kind === 'upload' ? `${job.source.originalName} → ` : ''}{job.target}
+		</div>
 		{#if job.error}<div class="warning">{job.error}</div>{/if}
 	</div>
 	<div class="state num">
-		{#if job.state === 'active'}
+		{#if job.state === 'active' && job.waiting}
+			{activityLabel(job)}
+		{:else if job.state === 'active'}
 			<b>{percent(job.progress)} %</b>
-			{remaining ? `noch ${remaining} Min.` : 'startet'}
+			{activityLabel(job)}
+			{#if remaining}<br />noch {remaining} Min.{/if}
 		{:else if job.state === 'paused'}
 			<b>{percent(job.progress)} %</b>
 			pausiert
 		{:else}
 			{jobQuality(job)}
-			{#if job.totalBytes}<br />{formatBytes(job.totalBytes)}{/if}
+			{#if size}<br />{formatBytes(size)}{/if}
 		{/if}
 	</div>
 	<JobActions {job} />
@@ -58,7 +83,7 @@
 	.job {
 		position: relative;
 		display: grid;
-		grid-template-columns: 96px minmax(0, 1fr) 100px auto;
+		grid-template-columns: 96px minmax(0, 1fr) 150px auto;
 		gap: 14px;
 		align-items: center;
 		min-height: 72px;
@@ -73,6 +98,32 @@
 	.title {
 		margin-right: 8px;
 		font-weight: 600;
+	}
+	.file {
+		display: grid;
+		place-items: center;
+		aspect-ratio: 16 / 9;
+		color: var(--muted);
+		background: var(--raised);
+		border-radius: 6px;
+	}
+	.steps {
+		display: flex;
+		flex-wrap: wrap;
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.steps li + li::before {
+		content: '→';
+		margin-inline: 6px;
+		color: var(--muted);
+	}
+	.steps .passed {
+		color: var(--ok);
+	}
+	.steps [aria-current] {
+		font-weight: 700;
+		color: var(--accent);
 	}
 	.path {
 		font: 11.5px/1.5 var(--mono);

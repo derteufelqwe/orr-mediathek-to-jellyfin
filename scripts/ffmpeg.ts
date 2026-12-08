@@ -1,5 +1,5 @@
 /**
- * Puts the pinned ffmpeg into .ffmpeg/. Runs after `pnpm install` and never fails it.
+ * Puts the pinned ffmpeg and ffprobe into .ffmpeg/. Runs after `pnpm install` and never fails it.
  * Only Windows has a build here: the Docker image brings its own.
  */
 import { execFileSync } from 'node:child_process';
@@ -7,7 +7,11 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { FFMPEG_VERSION, projectFfmpeg } from '../src/lib/server/download/ffmpeg-binary.ts';
+import {
+	FFMPEG_VERSION,
+	projectFfmpeg,
+	projectFfprobe
+} from '../src/lib/server/download/ffmpeg-binary.ts';
 import { errorMessage } from '../src/lib/server/errors.ts';
 
 const NAME = `ffmpeg-${FFMPEG_VERSION}-essentials_build`;
@@ -30,17 +34,17 @@ async function install(target: string): Promise<void> {
 	try {
 		// Windows' own tar reads zip files; a tar from Git or MSYS does not
 		const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-		execFileSync(tar, ['-xf', zip, '--strip-components=2', `${NAME}/bin/ffmpeg.exe`], {
-			cwd: directory
-		});
+		const programs = ['ffmpeg', 'ffprobe'].map((program) => `${NAME}/bin/${program}.exe`);
+		execFileSync(tar, ['-xf', zip, '--strip-components=2', ...programs], { cwd: directory });
 	} finally {
 		await rm(zip, { force: true });
 	}
 	console.log(`ffmpeg is ready: ${target}`);
 }
 
-const target = projectFfmpeg(path.resolve(import.meta.dirname, '..'));
-if (!process.env.FFMPEG_PATH && !existsSync(target)) {
+const root = path.resolve(import.meta.dirname, '..');
+const target = projectFfmpeg(root);
+if (!process.env.FFMPEG_PATH && !(existsSync(target) && existsSync(projectFfprobe(root)))) {
 	if (process.platform !== 'win32' || process.arch !== 'x64') {
 		console.log(`Install ffmpeg ${FFMPEG_VERSION} yourself, or point FFMPEG_PATH to it.`);
 	} else {

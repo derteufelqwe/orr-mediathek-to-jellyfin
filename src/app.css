@@ -71,6 +71,7 @@ textarea {
 
 input[type='text'],
 input[type='search'],
+input[type='number'],
 select,
 textarea {
 	min-width: 0;

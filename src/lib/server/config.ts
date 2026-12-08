@@ -1,4 +1,5 @@
 /** Validators for the environment variables declared in `src/env.ts`. */
+import path from 'node:path';
 import { nameProblem } from '../shared/naming.ts';
 import type { LibraryFolders } from '../shared/types.ts';
 
@@ -46,6 +47,17 @@ export function distinctFolders(folders: LibraryFolders): LibraryFolders {
 		throw new Error('MOVIES_FOLDER, SHOWS_FOLDER and CLIPS_FOLDER must differ');
 	}
 	return folders;
+}
+
+/** Unfinished videos must stay out of Jellyfin's sight, and the library out of staging. */
+export function separateDirectories(libraryDir: string, stagingDir: string): void {
+	const inside = (child: string, parent: string) => {
+		const relative = path.relative(parent, child);
+		return relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative);
+	};
+	if (inside(stagingDir, libraryDir) || inside(libraryDir, stagingDir)) {
+		throw new Error('STAGING_DIR and DOWNLOAD_DIR must not contain each other');
+	}
 }
 
 export const optionalHttpUrl =

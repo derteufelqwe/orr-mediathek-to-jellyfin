@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Catalog, mergeResults } from '../src/lib/server/catalog.ts';
-import { DownloadQueue } from '../src/lib/server/download/queue.ts';
+import { Pipeline } from '../src/lib/server/pipeline/pipeline.ts';
 import { JsonStore } from '../src/lib/server/json-store.ts';
 import { Library } from '../src/lib/server/library.ts';
 import type { Source, SourcePage } from '../src/lib/server/sources/source.ts';
@@ -137,16 +137,18 @@ describe('data from before there were several sources', () => {
 
 		const library = new Library(path.join(root, 'library.json'), root);
 		await library.load();
-		const queue = new DownloadQueue({
+		const queue = new Pipeline({
 			library,
 			store: new JsonStore(path.join(root, 'queue.json')),
-			maxParallel: 1,
+			parallelLimit: 1,
 			runner: { run: vi.fn(), discard: vi.fn() }
 		});
 		await queue.load();
 
 		expect(queue.snapshot().library).toEqual(['zdf:folge-1']);
-		expect(queue.snapshot().jobs[0]?.item).toMatchObject({
+		expect(queue.snapshot().jobs[0]?.source).toMatchObject({ kind: 'mediathek' });
+		const [job] = queue.snapshot().jobs;
+		expect(job?.source.kind === 'mediathek' && job.source.item).toMatchObject({
 			id: 'zdf:folge-1',
 			seriesId: 'zdf:serie-1',
 			source: 'zdf',

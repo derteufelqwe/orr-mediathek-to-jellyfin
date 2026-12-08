@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Job, JobSeries } from '../../shared/types.ts';
+import type { JobSeries, MediathekJob } from '../../shared/types.ts';
 import { AppError, errorMessage } from '../errors.ts';
 import { resolveInside } from '../paths.ts';
 import { episodeNfo, movieNfo, tvShowNfo } from './nfo.ts';
@@ -33,25 +33,27 @@ async function saveImage(url: string | null, file: string, context: Context): Pr
 	await writeFile(file, Buffer.from(await response.arrayBuffer()));
 }
 
-async function writeFilmFiles(job: Job, base: string, context: Context, attempt: Attempt) {
+async function writeFilmFiles(job: MediathekJob, base: string, context: Context, attempt: Attempt) {
 	const poster = path.join(path.dirname(base), 'poster.jpg');
 	await attempt('NFO-Datei', () =>
-		writeFile(`${base}.nfo`, movieNfo(job.item, job.metadata), 'utf8')
+		writeFile(`${base}.nfo`, movieNfo(job.source.item, job.metadata), 'utf8')
 	);
-	await attempt('Poster', () => saveImage(job.item.posterUrl, poster, context));
+	await attempt('Poster', () => saveImage(job.source.item.posterUrl, poster, context));
 }
 
 async function writeEpisodeFiles(
-	job: Job,
+	job: MediathekJob,
 	series: JobSeries,
 	base: string,
 	context: Context,
 	attempt: Attempt
 ) {
 	await attempt('NFO-Datei', () =>
-		writeFile(`${base}.nfo`, episodeNfo(job.item, job.metadata, series.title), 'utf8')
+		writeFile(`${base}.nfo`, episodeNfo(job.source.item, job.metadata, series.title), 'utf8')
 	);
-	await attempt('Vorschaubild', () => saveImage(job.item.posterUrl, `${base}-thumb.jpg`, context));
+	await attempt('Vorschaubild', () =>
+		saveImage(job.source.item.posterUrl, `${base}-thumb.jpg`, context)
+	);
 
 	// The first two segments of an episode's target: library folder and series folder
 	const show = job.target.split('/').slice(0, 2).join('/');
@@ -71,7 +73,7 @@ async function writeEpisodeFiles(
 
 /** Returns what could not be saved, as warnings for the user. */
 export async function writeSidecars(
-	job: Job,
+	job: MediathekJob,
 	video: string,
 	captionsUrl: string | null,
 	context: Context
@@ -86,7 +88,7 @@ export async function writeSidecars(
 		}
 	};
 
-	if (job.options.subtitles) {
+	if (job.source.options.subtitles) {
 		if (!captionsUrl) warnings.push('Keine Untertitel verfügbar.');
 		else {
 			await attempt('Untertitel', async () => {
@@ -95,7 +97,7 @@ export async function writeSidecars(
 			});
 		}
 	}
-	if (job.options.writeNfo) {
+	if (job.source.options.writeNfo) {
 		if (job.series) await writeEpisodeFiles(job, job.series, base, context, attempt);
 		else await writeFilmFiles(job, base, context, attempt);
 	}

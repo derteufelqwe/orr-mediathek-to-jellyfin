@@ -32,6 +32,15 @@ export function formatDuration(seconds: number | null): string {
 	return seconds < 60 ? `${Math.round(seconds)} Sek.` : `${Math.round(seconds / 60)} Min.`;
 }
 
+/** "noch 3 Min. 20 Sek.", never "noch 0 Sek." */
+export function formatTimeLeft(seconds: number): string {
+	const total = Math.max(1, Math.ceil(seconds));
+	if (total < 60) return `noch ${total} Sek.`;
+	if (total < 3600) return `noch ${Math.floor(total / 60)} Min. ${total % 60} Sek.`;
+	const minutes = Math.ceil(total / 60);
+	return `noch ${Math.floor(minutes / 60)} Std. ${minutes % 60} Min.`;
+}
+
 export function daysLeft(iso: string | null): number | null {
 	if (!iso) return null;
 	const until = new Date(iso).getTime();

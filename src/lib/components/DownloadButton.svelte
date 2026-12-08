@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { dialogs } from '#lib/client/dialogs.svelte.ts';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import type { MediaItem } from '#lib/shared/types.ts';
 	import Icon from './Icon.svelte';
 
 	let { item }: { item: MediaItem } = $props();
 </script>
 
-{#if queue.canDownload(item)}
+{#if pipeline.canDownload(item)}
 	<button
 		type="button"
 		onclick={() => dialogs.download(item)}

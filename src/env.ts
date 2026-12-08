@@ -21,8 +21,12 @@ export const variables = defineEnvVars({
 		schema: folderName('CLIPS_FOLDER', DEFAULT_FOLDERS.clips)
 	},
 	DATA_DIR: {
-		description: 'Directory for the queue and download history',
+		description: 'Directory for the pipeline and download history',
 		schema: optional('./data')
+	},
+	STAGING_DIR: {
+		description: 'Fast disk for videos before they reach the library; empty is DATA_DIR/staging',
+		schema: optional()
 	},
 	JELLYFIN_URL: {
 		description: 'Address of the Jellyfin server (optional)',
@@ -32,9 +36,9 @@ export const variables = defineEnvVars({
 		description: 'Jellyfin API key (optional)',
 		schema: optional()
 	},
-	MAX_PARALLEL_DOWNLOADS: {
-		description: 'Downloads running at the same time',
-		schema: integer('MAX_PARALLEL_DOWNLOADS', 2, 1, 8)
+	PIPELINE_PARALLEL_LIMIT: {
+		description: 'Videos in the pipeline at the same time',
+		schema: integer('PIPELINE_PARALLEL_LIMIT', 2, 1, 8)
 	},
 	DOWNLOAD_CONNECTIONS: {
 		description: 'Parallel connections per download',
@@ -42,6 +46,10 @@ export const variables = defineEnvVars({
 	},
 	FFMPEG_PATH: {
 		description: 'ffmpeg executable; empty uses the one in .ffmpeg/, else the installed one',
+		schema: optional()
+	},
+	FFPROBE_PATH: {
+		description: 'ffprobe executable; empty uses the one beside ffmpeg, else the installed one',
 		schema: optional()
 	}
 });

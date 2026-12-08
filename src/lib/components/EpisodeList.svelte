@@ -2,7 +2,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { dialogs } from '#lib/client/dialogs.svelte.ts';
 	import { episodeCount, seasonLabel } from '#lib/client/labels.ts';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import { numberedSeasons } from '#lib/shared/seasons.ts';
 	import type { SeriesDetail } from '#lib/shared/types.ts';
 	import EpisodeRow from './EpisodeRow.svelte';
@@ -48,7 +48,7 @@
 			<button
 				type="button"
 				class="btn pill"
-				disabled={!episodes.some((episode) => queue.canDownload(episode))}
+				disabled={!episodes.some((episode) => pipeline.canDownload(episode))}
 				onclick={() => dialogs.series(detail.series.id, { kind: 'seasons', seasons: [season] })}
 			>
 				{seasonLabel(season)} herunterladen

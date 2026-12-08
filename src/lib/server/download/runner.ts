@@ -1,43 +1,65 @@
-/** Executes one job: resolve the stream, download it, then write the files next to it. */
+/**
+ * Executes one job: bring the video to the staging directory (downloaded from its source,
+ * or received from the browser), then process it into the library.
+ */
 import { existsSync } from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
+import { replaceExtension, VIDEO_EXTENSIONS } from '../../shared/naming.ts';
 import { selectQuality } from '../../shared/quality.ts';
-import type { AudioTrack, DownloadOptions, Job } from '../../shared/types.ts';
+import type { AudioTrack, DownloadOptions, Job, MediathekJob } from '../../shared/types.ts';
 import { AppError } from '../errors.ts';
 import { resolveInside } from '../paths.ts';
+import { processStaged, type ProcessDependencies } from '../pipeline/process.ts';
+import { removeStaged, stagedFile } from '../pipeline/staging.ts';
+import type { UploadReceiver } from '../pipeline/uploads.ts';
 import type { AdaptiveTrack, ResolvedQuality, ResolvedStreams, Stream } from '../sources/source.ts';
 import { hasTrack } from '../sources/streams.ts';
 import { remux } from './ffmpeg.ts';
 import { downloadRanged } from './ranged.ts';
 import { downloadFiles, downloadSegments, loadPlaylists } from './segments.ts';
-import { writeSidecars } from './sidecars.ts';
 import { TRANSFER_SHARE, type TransferProgress } from './transfer.ts';
 import { partPath, removeDirectory, removeWorkFiles, segmentDirectory } from './work-files.ts';
 
 export interface RunResult {
-	/** May differ from the job's target if the stream is not an MP4 */
+	/** May differ from the job's target in its extension */
 	target: string;
-	resolvedQuality: string;
+	sizeBytes: number;
 	warning: string | null;
 }
 
+/** What a running job tells about itself */
+export type JobReport = (
+	update: Partial<
+		Pick<
+			Job,
+			| 'stage'
+			| 'waiting'
+			| 'target'
+			| 'progress'
+			| 'downloadedBytes'
+			| 'totalBytes'
+			| 'resumable'
+			| 'resolvedQuality'
+			| 'videoCodec'
+			| 'transcoded'
+			| 'captionsUrl'
+			| 'warning'
+		>
+	>
+) => void;
+
 export interface JobRunner {
-	run(
-		job: Job,
-		signal: AbortSignal,
-		onProgress: (progress: TransferProgress) => void
-	): Promise<RunResult>;
+	/** `report` changes the job, so the runner sees its own updates in it. */
+	run(job: Job, signal: AbortSignal, report: JobReport): Promise<RunResult>;
 	/** Removes unfinished files of a job that will not be continued. */
 	discard(job: Job): Promise<void>;
 }
 
-interface RunnerDependencies {
+interface RunnerDependencies extends ProcessDependencies {
 	streams: (itemId: string) => Promise<ResolvedStreams>;
-	downloadDir: string;
-	ffmpegPath: string;
 	connections: number;
-	fetchImpl?: typeof fetch;
+	uploads: Pick<UploadReceiver, 'receive'>;
 	remux?: typeof remux;
 }
 
@@ -48,12 +70,6 @@ interface Transfer {
 	signal: AbortSignal;
 	onProgress: (progress: TransferProgress) => void;
 }
-
-/** What direct files come as; jobs are planned as MP4 */
-const FILE_EXTENSIONS = ['.mp4', '.webm'] as const;
-
-const withExtension = (target: string, extension: (typeof FILE_EXTENSIONS)[number]) =>
-	target.replace(/\.mp4$/, extension);
 
 function chooseQuality(
 	streams: ResolvedStreams,
@@ -73,7 +89,7 @@ function trackOf<T>(tracks: Partial<Record<AudioTrack, T>>, audio: AudioTrack): 
 }
 
 export function createRunner(dependencies: RunnerDependencies): JobRunner {
-	const { downloadDir, ffmpegPath, connections } = dependencies;
+	const { libraryDir, stagingDir, ffmpegPath, connections } = dependencies;
 	const fetchImpl = dependencies.fetchImpl ?? fetch;
 	const merge = dependencies.remux ?? remux;
 
@@ -140,51 +156,93 @@ export function createRunner(dependencies: RunnerDependencies): JobRunner {
 		return { originalAudio: urls.language !== undefined };
 	}
 
-	/** Where the video goes. Fails if something is there that must be kept. */
-	async function prepareTarget(job: Job, stream: Stream) {
+	/** Downloads the video of a Mediathek job to the staging directory. */
+	async function fetchVideo(job: MediathekJob, signal: AbortSignal, report: JobReport) {
+		const { item, options } = job.source;
+		const streams = await dependencies.streams(item.id);
+		signal.throwIfAborted();
+
+		const quality = chooseQuality(streams, options);
 		const target =
-			stream.kind === 'file' ? withExtension(job.target, stream.extension) : job.target;
-		const file = resolveInside(downloadDir, target);
-		if (!job.overwrite && existsSync(file)) {
+			quality.stream.kind === 'file'
+				? replaceExtension(job.target, quality.stream.extension)
+				: job.target;
+		// Better to fail now than after the download
+		if (!job.overwrite && existsSync(resolveInside(libraryDir, target))) {
 			throw new AppError(`Die Datei existiert bereits: ${target}`, 409);
 		}
+		const file = stagedFile(stagingDir, target);
 		await mkdir(path.dirname(file), { recursive: true });
-		return { target, file };
+
+		const { originalAudio } = await download(quality.stream, options.audio, file, {
+			key: `${quality.id}/${options.audio}`,
+			durationSeconds: streams.durationSeconds,
+			signal,
+			onProgress: ({ fraction, downloadedBytes, totalBytes, resumable }) =>
+				report({ progress: fraction, downloadedBytes, totalBytes, resumable })
+		});
+		signal.throwIfAborted();
+		await rename(partPath(file), file);
+		// The video is complete; leftovers must not fail the job
+		await removeDirectory(segmentDirectory(file)).catch((error) =>
+			console.error('Cannot remove downloaded segments:', error)
+		);
+		report({
+			target,
+			resolvedQuality: quality.id,
+			captionsUrl: streams.captionsUrl,
+			warning:
+				originalAudio && !options.subtitles
+					? 'Nur Originalton, ohne deutsche Untertitel gespeichert.'
+					: null
+		});
+	}
+
+	/** Waits for the browser to send the file of an upload job. */
+	async function receiveVideo(job: Job, size: number, signal: AbortSignal, report: JobReport) {
+		const file = stagedFile(stagingDir, job.target);
+		let waiting = true;
+		report({ waiting, progress: 0, downloadedBytes: 0, totalBytes: size });
+		// Nothing may be awaited before this: the browser sends as soon as the job is active
+		await dependencies.uploads.receive(
+			job.id,
+			file,
+			size,
+			signal,
+			({ fraction, downloadedBytes }) => {
+				if (waiting) report({ waiting: (waiting = false) });
+				report({ progress: fraction, downloadedBytes });
+			}
+		);
 	}
 
 	return {
-		async run(job, signal, onProgress) {
-			const streams = await dependencies.streams(job.item.id);
-			signal.throwIfAborted();
-
-			const quality = chooseQuality(streams, job.options);
-			const { target, file } = await prepareTarget(job, quality.stream);
-			const { originalAudio } = await download(quality.stream, job.options.audio, file, {
-				key: `${quality.id}/${job.options.audio}`,
-				durationSeconds: streams.durationSeconds,
-				signal,
-				onProgress
-			});
-			signal.throwIfAborted();
-			await rename(partPath(file), file);
-			// The video is complete; leftovers must not fail the job
-			await removeDirectory(segmentDirectory(file)).catch((error) =>
-				console.error('Cannot remove downloaded segments:', error)
-			);
-
-			const warnings = await writeSidecars(job, file, streams.captionsUrl, {
-				downloadDir,
-				fetchImpl
-			});
-			if (originalAudio && !job.options.subtitles) {
-				warnings.unshift('Nur Originalton, ohne deutsche Untertitel gespeichert.');
+		async run(job, signal, report) {
+			if (job.stage !== 'process') {
+				if (job.source.kind === 'upload') {
+					await receiveVideo(job, job.source.size, signal, report);
+				} else {
+					await fetchVideo(job as MediathekJob, signal, report);
+				}
+				// Recorded even if a pause came in just now: the file does not have to come again
+				report({
+					stage: 'process',
+					waiting: false,
+					progress: 0,
+					downloadedBytes: 0,
+					totalBytes: null,
+					resumable: false
+				});
+				signal.throwIfAborted();
 			}
-			return { target, resolvedQuality: quality.id, warning: warnings.join(' ') || null };
+			return processStaged(job, signal, report, dependencies);
 		},
 
 		async discard(job) {
-			for (const extension of FILE_EXTENSIONS) {
-				await removeWorkFiles(resolveInside(downloadDir, withExtension(job.target, extension)));
+			await removeStaged(stagingDir, job.target);
+			// Processing writes a part file into the library
+			for (const extension of VIDEO_EXTENSIONS) {
+				await removeWorkFiles(resolveInside(libraryDir, replaceExtension(job.target, extension)));
 			}
 		}
 	};

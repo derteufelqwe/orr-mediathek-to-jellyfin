@@ -3,7 +3,7 @@
 	import { api } from '#lib/client/api.ts';
 	import type { SeriesScope } from '#lib/client/dialogs.svelte.ts';
 	import { episodeCount, qualityLabel, seasonCount, seasonLabel } from '#lib/client/labels.ts';
-	import { queue } from '#lib/client/queue.svelte.ts';
+	import { pipeline } from '#lib/client/pipeline.svelte.ts';
 	import { status } from '#lib/client/status.svelte.ts';
 	import { toast } from '#lib/client/toast.svelte.ts';
 	import { errorMessage } from '#lib/shared/errors.ts';
@@ -86,8 +86,8 @@
 	);
 	const plan = $derived(
 		planSeries(episodes, naming, status.folders, {
-			library: queue.library,
-			pending: queue.pending
+			library: pipeline.library,
+			pending: pipeline.pending
 		})
 	);
 	const seconds = $derived(
@@ -97,7 +97,7 @@
 	const choices = $derived(
 		QUALITY_PREFERENCES.map((id) => ({ id, label: qualityLabel(id), hint: size(id) }))
 	);
-	const present = $derived(episodes.filter((episode) => queue.library.has(episode.id)).length);
+	const present = $derived(episodes.filter((episode) => pipeline.library.has(episode.id)).length);
 	const hasDescription = $derived(everyEpisode.some((episode) => episode.hasAudioDescription));
 	const withoutDescription = $derived(
 		audio === 'ad' ? plan.selected.filter((row) => !row.episode.hasAudioDescription).length : 0
